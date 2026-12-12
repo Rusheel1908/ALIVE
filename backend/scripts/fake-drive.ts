@@ -8,6 +8,10 @@
  *   npm run fake-drive -- --camera          also report each passage as the camera would
  *   npm run fake-drive -- --stall 900       stop at 900 m so the signal ahead times out
  *   BACKEND_URL=http://host:4000 npm run fake-drive
+ *
+ * It signs in as test driver FAKE001 (PIN 1234). The first time, it registers that driver using
+ * the development OTP and approves it with ADMIN_KEY, so run it with the server's ADMIN_KEY set
+ * (or with AUTO_APPROVE_S on the server).
  */
 import { io } from "socket.io-client";
 import { randomBytes } from "node:crypto";
@@ -31,9 +35,41 @@ const lengthM = 2_000;
 const pointAt = (m: number) => ({ lat: start.lat, lng: start.lng + m / 108_500 });
 const signals = [400, 900, 1_300, 1_750].map((m, i) => ({ id: `fake-${i + 1}`, name: `Fake signal ${i + 1} (${m} m)`, location: pointAt(m), distanceAlongM: m }));
 
-const driverId = "drv_fakedrive";
 const tripId = `ALV-FAKE-${randomBytes(3).toString("hex").toUpperCase()}`;
-const socket = io(url, { auth: { token: "fake-drive", driverId }, transports: ["websocket"] });
+
+async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  const res = await fetch(url + path, { method, headers: { "content-type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined });
+  return { status: res.status, body: (await res.json()) as Record<string, any> };
+}
+
+/** Signs in as the test driver, registering and approving it the first time. */
+async function signIn(): Promise<{ token: string; driverId: string }> {
+  const creds = { employeeId: "FAKE001", pin: "1234" };
+  let login = await api("POST", "/api/auth/login", creds);
+  if (login.body.error === "wrong_credentials") {
+    const mobile = "9000000001";
+    const otp = await api("POST", "/api/auth/otp", { mobile, purpose: "register" });
+    if (!otp.body.devCode) throw new Error(`cannot register the test driver: ${JSON.stringify(otp.body)} (the server needs OTP_DEV_CODES on)`);
+    await api("POST", "/api/auth/otp/verify", { requestId: otp.body.requestId, code: otp.body.devCode });
+    const reg = await api("POST", "/api/auth/register", { fullName: "Fake Driver", mobile, hospitalId: "victoria", ...creds, otpRequestId: otp.body.requestId });
+    if (reg.status !== 200) throw new Error(`register failed: ${JSON.stringify(reg.body)}`);
+    console.log(`registered test driver ${reg.body.driver.driverId}`);
+    login = await api("POST", "/api/auth/login", creds);
+  }
+  if (login.status !== 200) throw new Error(`login failed: ${JSON.stringify(login.body)}`);
+  const { token, driverId } = login.body.session;
+  if (login.body.driver.approval !== "approved") {
+    const approved = await api("POST", `/api/admin/drivers/${driverId}/approve`, {}, { "x-admin-key": process.env.ADMIN_KEY ?? "" });
+    if (approved.status !== 200) throw new Error("the test driver is not approved: set ADMIN_KEY to the server's admin key, or AUTO_APPROVE_S on the server");
+  }
+  return { token, driverId };
+}
+
+const { token, driverId } = await signIn().catch((e: Error) => {
+  console.error(e.message);
+  process.exit(1);
+});
+const socket = io(url, { auth: { token, driverId }, transports: ["websocket"] });
 
 const t0 = Date.now();
 const stamp = () => `+${((Date.now() - t0) / 1000).toFixed(1)}s`.padStart(7);

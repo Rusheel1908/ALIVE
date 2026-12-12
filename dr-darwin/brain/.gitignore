@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+.pytest_cache/
+# data/roads-blr.json.gz IS committed so the Brain works offline; signals come from the app
+data/signals-blr.json
+.tiles/

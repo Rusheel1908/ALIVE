@@ -25,6 +25,7 @@ export type AuthErrorCode =
   | 'rejected'
   | 'too_many_requests'
   | 'unauthorized'
+  | 'sms_failed'
   | 'network'
 
 export class AuthError extends Error {

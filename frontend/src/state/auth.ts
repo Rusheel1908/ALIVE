@@ -15,7 +15,7 @@ export const useAuth = () => useStore(authStore)
 function signedIn(session: Session, driver: Driver) {
   authStore.set({ status: 'signed_in', session, driver })
   loadNotifications(driver.driverId)
-  loadTrips(driver.driverId)
+  loadTrips(driver.driverId, session.token)
   if (driver.approval === 'approved') {
     coordination.connect(driver.driverId, session.token)
     loadDuty(driver.driverId)

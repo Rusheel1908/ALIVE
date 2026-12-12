@@ -45,15 +45,27 @@ export function TripSummary({ tripId }: { tripId: string }) {
           <p className="muted">{t('trip_complete_sub', { hospital: trip.hospital?.name ?? '' })}</p>
         </div>
 
-        <div className="saved-hero">
-          <span className="eyebrow">{t('time_saved')}</span>
-          <strong>{formatDuration(s.estimatedSavedS)}</strong>
-          <span className="estimate-tag">{t('estimated_label')}</span>
-          <small className="muted">{t('est_basis', { n: s.signalsCoordinated, s: config.assumedSignalDelayS })}</small>
-          <small className="muted">
-            {t('calculated_saved')}: {s.calculatedSavedS === null ? t('calculated_na') : formatDuration(s.calculatedSavedS)}
-          </small>
-        </div>
+        {s.calculatedSavedS !== null ? (
+          <div className="saved-hero">
+            <span className="eyebrow">{t('time_saved')}</span>
+            <strong>{formatDuration(s.calculatedSavedS)}</strong>
+            <span className="estimate-tag">{t('calculated_label')}</span>
+            <small className="muted">{t('calc_basis', { n: s.calculatedFrom ?? 0 })}</small>
+            <small className="muted">
+              {t('estimated_label')}: {formatDuration(s.estimatedSavedS)} · {t('est_basis', { n: s.signalsCoordinated, s: config.assumedSignalDelayS })}
+            </small>
+          </div>
+        ) : (
+          <div className="saved-hero">
+            <span className="eyebrow">{t('time_saved')}</span>
+            <strong>{formatDuration(s.estimatedSavedS)}</strong>
+            <span className="estimate-tag">{t('estimated_label')}</span>
+            <small className="muted">{t('est_basis', { n: s.signalsCoordinated, s: config.assumedSignalDelayS })}</small>
+            <small className="muted">
+              {t('calculated_saved')}: {t('calculated_na')}
+            </small>
+          </div>
+        )}
 
         <TripStatsGrid trip={trip} />
       </main>

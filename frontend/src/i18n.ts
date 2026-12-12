@@ -35,6 +35,7 @@ const en = {
   err_rejected: 'Your hospital rejected this registration.',
   err_generic: 'Something went wrong. Please try again.',
   err_too_many_requests: 'Too many requests. Please wait a moment and try again.',
+  err_sms_failed: 'The code could not be sent by SMS. Please try again in a moment.',
   err_unauthorized: 'Your session has ended. Please sign in again.',
   err_network: 'Cannot reach the ALIVE server. Check your connection and try again.',
 
@@ -222,7 +223,9 @@ const en = {
   estimated_label: 'Estimate',
   est_basis: 'Based on {n} coordinated signals × about {s} s average red-signal wait.',
   calculated_saved: 'Calculated saving',
-  calculated_na: 'not available yet (needs baseline traffic data)',
+  calculated_na: 'not available yet (the server calculates it from your GPS at each signal)',
+  calculated_label: 'Calculated',
+  calc_basis: 'Measured from your GPS at {n} signals: usual red-light wait minus time actually stopped.',
 
   // history & detail
   history_title: 'Trip history',
@@ -345,6 +348,7 @@ const kn: Record<Key, string> = {
   err_rejected: 'ನಿಮ್ಮ ಆಸ್ಪತ್ರೆ ಈ ನೋಂದಣಿಯನ್ನು ತಿರಸ್ಕರಿಸಿದೆ.',
   err_generic: 'ಏನೋ ತಪ್ಪಾಗಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
   err_too_many_requests: 'ಹಲವು ವಿನಂತಿಗಳು. ಸ್ವಲ್ಪ ಸಮಯ ಕಾಯಿರಿ ಮತ್ತು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+  err_sms_failed: 'SMS ಮೂಲಕ ಕೋಡ್ ಕಳುಹಿಸಲು ಆಗಲಿಲ್ಲ. ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
   err_unauthorized: 'ನಿಮ್ಮ ಸೆಷನ್ ಮುಗಿದಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಸೈನ್ ಇನ್ ಮಾಡಿ.',
   err_network: 'ALIVE ಸರ್ವರ್ ತಲುಪಲು ಸಾಧ್ಯವಾಗುತ್ತಿಲ್ಲ. ನಿಮ್ಮ ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಿ.',
 
@@ -524,7 +528,9 @@ const kn: Record<Key, string> = {
   estimated_label: 'ಅಂದಾಜು',
   est_basis: '{n} ಸಮನ್ವಯಗೊಂಡ ಸಿಗ್ನಲ್‌ಗಳು × ಸರಾಸರಿ ಸುಮಾರು {s} ಸೆ. ಕೆಂಪು ಸಿಗ್ನಲ್ ಕಾಯುವಿಕೆ ಆಧಾರದಲ್ಲಿ.',
   calculated_saved: 'ಲೆಕ್ಕಹಾಕಿದ ಉಳಿತಾಯ',
-  calculated_na: 'ಇನ್ನೂ ಲಭ್ಯವಿಲ್ಲ (ಮೂಲ ಸಂಚಾರ ಮಾಹಿತಿ ಬೇಕು)',
+  calculated_na: 'ಇನ್ನೂ ಲಭ್ಯವಿಲ್ಲ (ಪ್ರತಿ ಸಿಗ್ನಲ್‌ನಲ್ಲಿನ ನಿಮ್ಮ GPS ನಿಂದ ಸರ್ವರ್ ಲೆಕ್ಕಹಾಕುತ್ತದೆ)',
+  calculated_label: 'ಲೆಕ್ಕಹಾಕಿದ',
+  calc_basis: '{n} ಸಿಗ್ನಲ್‌ಗಳಲ್ಲಿ ನಿಮ್ಮ GPS ನಿಂದ ಅಳೆಯಲಾಗಿದೆ: ಸಾಮಾನ್ಯ ಕೆಂಪು ದೀಪದ ಕಾಯುವಿಕೆ ಮೈನಸ್ ನಿಜವಾಗಿ ನಿಂತ ಸಮಯ.',
 
   history_title: 'ಪ್ರಯಾಣ ಇತಿಹಾಸ',
   filter_date: 'ದಿನಾಂಕದ ಪ್ರಕಾರ',

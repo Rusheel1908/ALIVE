@@ -124,3 +124,65 @@ export const clock = (s: number) => {
   const t = Math.max(0, Math.round(s))
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`
 }
+
+/** One piece of a journey on the comparison timeline: driving, or waiting at a red signal. */
+export type JourneyPart = { kind: 'drive' | 'wait'; startS: number; endS: number; signalId?: string }
+
+export type JourneyComparison = {
+  withoutAlive: { totalS: number; driveS: number; waitS: number; parts: JourneyPart[] }
+  withAlive: { totalS: number; parts: JourneyPart[]; signalAtS: { id: string; atS: number }[] }
+  savedS: number
+  signals: { id: string; name: string; withoutS: number; withS: number }[]
+}
+
+/**
+ * Both demo journeys, worked out from the route's illustrative timings the same way the demo
+ * engine plans them (backend/src/demoEngine.ts): without ALIVE the ambulance drives at one speed
+ * and waits its full red at every signal; with ALIVE it drives the whole route in the With ALIVE
+ * journey time and waits at none. Computed, not typed in, so it follows the timings if they change.
+ */
+export function compareJourneys(route: DemoRoute): JourneyComparison {
+  const t = route.timings
+  const D = route.route.distanceM
+  const signals = [...route.signals].sort((a, b) => a.distanceAlongM - b.distanceAlongM)
+
+  const parts: JourneyPart[] = []
+  let atM = 0
+  let atS = 0
+  const drive = (toM: number) => {
+    if (toM <= atM) return
+    const endS = atS + ((toM - atM) / D) * t.withoutAlive.driveS
+    parts.push({ kind: 'drive', startS: atS, endS })
+    atM = toM
+    atS = endS
+  }
+  for (const s of signals) {
+    drive(s.distanceAlongM)
+    const w = t.withoutAlive.waitsS[s.id] ?? 0
+    if (w > 0) {
+      parts.push({ kind: 'wait', startS: atS, endS: atS + w, signalId: s.id })
+      atS += w
+    }
+  }
+  drive(D)
+  const withoutTotal = atS
+  const waitS = withoutTotal - t.withoutAlive.driveS
+
+  const withTotal = t.withAlive.journeyS
+  return {
+    withoutAlive: { totalS: withoutTotal, driveS: t.withoutAlive.driveS, waitS, parts },
+    withAlive: { totalS: withTotal, parts: [{ kind: 'drive', startS: 0, endS: withTotal }], signalAtS: signals.map((s) => ({ id: s.id, atS: (s.distanceAlongM / D) * withTotal })) },
+    savedS: withoutTotal - withTotal,
+    signals: signals.map((s) => ({ id: s.id, name: s.name, withoutS: t.withoutAlive.waitsS[s.id] ?? 0, withS: 0 })),
+  }
+}
+
+/**
+ * Seconds as spoken minutes for the audience: "20 min" when it is close to a whole minute,
+ * otherwise the two minutes it falls between, "6–7 min", so a 6:30 journey is not overstated.
+ */
+export function minutesText(s: number) {
+  const m = Math.max(0, s) / 60
+  if (Math.abs(m - Math.round(m)) < 0.1) return `${Math.round(m)} min`
+  return `${Math.floor(m)}–${Math.ceil(m)} min`
+}

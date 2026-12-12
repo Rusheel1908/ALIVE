@@ -7,11 +7,32 @@
  *
  * A scenario is planned up front from story time (the journey as it would happen, in seconds):
  *   legs        where the ambulance is (driving between two distances, or waiting at a signal)
- *   events      what happens and when (signal states, link lost / back, arrival)
- * frameAt(plan, t) reads both at any story time, so the engine only has to advance a clock.
+ *   events      what happens and when (signal states, the signal network, link lost / back, arrival)
+ * frameAt(plan, t) reads both at any story time, so the engine only has to advance a clock, and
+ * the same scenario and settings always play out the same way.
+ *
+ * Signal 03 failure uses the simulated signal network (demoSignalNetwork.ts): the controller goes
+ * quiet, its neighbours report it, the server suspects then confirms it, Dr Darwin Brain replans
+ * without it, and it is put back only after its checks pass.
+ *
+ * Driver loses internet: while the phone is offline the position is estimated from the last GPS
+ * fix, with a confidence that drops as that fix gets older. Below a threshold no new green is
+ * requested. When the phone is back, the estimate is compared with the real position and the
+ * arrival times are recalculated.
  */
-import type { DemoRoute, LatLngTuple } from "./demoRoute.js";
+import type { DemoRoute, DemoSignal, LatLngTuple } from "./demoRoute.js";
 import { haversineM } from "./demoRoute.js";
+import {
+  defaultNetworkSettings,
+  isUp,
+  lastHeartbeatS,
+  relayPlan,
+  simulateNetwork,
+  type ControllerFault,
+  type Health,
+  type NetworkSettings,
+  type RelayHop,
+} from "./demoSignalNetwork.js";
 
 export type ScenarioId = "without-alive" | "with-alive" | "signal-failure" | "internet-loss";
 
@@ -22,12 +43,16 @@ export type SignalState =
   | "green" // held green for the ambulance
   | "fault" // asked for a green, never confirmed
   | "passed" // the ambulance is through (without ALIVE, or after a fault)
-  | "restored"; // ALIVE has handed it back to its usual cycle
+  | "restored" // ALIVE has handed it back to its usual cycle (or put it back in the plan)
+  | "suspected" // its neighbours report it silent; not confirmed yet
+  | "out" // confirmed failed: out of the green plan
+  | "checking" // heard again; being checked before it goes back into the plan
+  | "withheld"; // no green asked: the estimated position is too uncertain
 
 export type Via = "server" | "lora";
 
 /** Illustrative, configurable. Defaults below; any of them can be overridden when starting. */
-export type DemoSettings = {
+export type DemoSettings = NetworkSettings & {
   /** Story seconds per presentation second. Default: withAlive.journeyS / withAlive.presentationS. */
   speed: number;
   /** ALIVE asks a signal for a green this many story seconds before the ambulance reaches it. */
@@ -36,23 +61,67 @@ export type DemoSettings = {
   greenLeadS: number;
   /** ...and back to its usual cycle this many seconds after the ambulance has passed. */
   restoreAfterS: number;
-  /** signal-failure: the signal that never confirms, how long ALIVE waits before raising it, and how long the ambulance then waits there. */
+  /**
+   * signal-failure: the signal whose controller fails, when it goes quiet and comes back (story s,
+   * negative: never), how long ALIVE waits for a green confirmation before raising a fault (used
+   * when the failure is not confirmed in time), and how long the ambulance waits there.
+   */
   failedSignalId: string;
+  failAtS: number;
+  recoverAtS: number;
   confirmTimeoutS: number;
   failureWaitS: number;
-  /** internet-loss: the stretch of route (metres along) where the phone has no internet. */
+  /** internet-loss: the stretch of route (metres along) where the phone has no internet, and how much slower the ambulance really is there. */
   offlineFromM: number;
   offlineToM: number;
+  offlineSpeedFactor: number;
+  /** Position confidence: full while the last GPS fix is under gpsFreshS old, falling to 0 at confidenceZeroS. */
+  gpsFreshS: number;
+  confidenceZeroS: number;
+  /** No new green is requested below this confidence (0 to 1). */
+  minConfidence: number;
 };
 
 export type Leg =
   | { kind: "drive"; fromM: number; toM: number; startS: number; endS: number }
   | { kind: "wait"; atM: number; signalId: string; startS: number; endS: number };
 
-export type DemoEventKind = "start" | "signal" | "link" | "arrived";
-export type DemoEvent = { atS: number; kind: DemoEventKind; text: string; signalId?: string; state?: SignalState; via?: Via; online?: boolean };
+export type DemoEventKind = "start" | "signal" | "link" | "network" | "brain" | "position" | "arrived";
+export type DemoEvent = {
+  atS: number;
+  kind: DemoEventKind;
+  text: string;
+  signalId?: string;
+  state?: SignalState;
+  via?: Via;
+  online?: boolean;
+  /** network: the controller's health, and the neighbour that reported it. */
+  health?: Health;
+  reporter?: string;
+  /** brain: the green plan and the relay after replanning. */
+  plan?: string[];
+  relay?: RelayHop[];
+  /** position: confidence when a green was asked or withheld; the estimate's error and new arrival times on reconnect. */
+  confidence?: number;
+  errorM?: number;
+  etas?: { signalId: string; etaS: number }[];
+};
 
-export type DemoPlan = { scenario: ScenarioId; settings: DemoSettings; durationS: number; legs: Leg[]; events: DemoEvent[]; route: DemoRoute };
+/** While the phone is offline: the last GPS fix the estimate starts from, and when the phone is back. */
+export type OfflineWindow = { fromS: number; toS: number; fromM: number; speedMps: number };
+
+export type DemoPlan = {
+  scenario: ScenarioId;
+  settings: DemoSettings;
+  durationS: number;
+  legs: Leg[];
+  events: DemoEvent[];
+  route: DemoRoute;
+  fault: ControllerFault | null;
+  offline: OfflineWindow | null;
+  /** The green plan and relay before anything fails. */
+  initialPlan: { plan: string[]; relay: RelayHop[] };
+};
 
 export type DemoFrame = {
   scenario: ScenarioId;
@@ -66,7 +135,16 @@ export type DemoFrame = {
   online: boolean;
   /** Where the position comes from: GPS through the server, or estimated while the phone is offline. */
   position: "gps" | "estimated";
+  /** Age of the last GPS fix, the confidence in the position (0 to 1), and the estimate while offline. */
+  positionAgeS: number;
+  confidence: number;
+  estimate: { distanceAlongM: number; lat: number; lng: number } | null;
   signals: { id: string; state: SignalState; via: Via | null }[];
+  /** The simulated controllers: running or not, their health as the server sees it, last heartbeat. */
+  controllers: { id: string; up: boolean; health: Health; lastHeartbeatS: number | null }[];
+  /** The signals in the green plan, and the relay that alerts them. */
+  plan: string[];
+  relay: RelayHop[];
   done: boolean;
   simulated: true;
 };
@@ -74,8 +152,16 @@ export type DemoFrame = {
 export const SCENARIOS: { id: ScenarioId; title: string; summary: string }[] = [
   { id: "without-alive", title: "Without ALIVE", summary: "The ambulance stops at every red signal." },
   { id: "with-alive", title: "With ALIVE", summary: "Each signal is asked for a green ahead of the ambulance and handed back after it." },
-  { id: "signal-failure", title: "Signal 03 failure", summary: "One signal never confirms its green; the driver and control room are warned and the ambulance crosses with caution." },
-  { id: "internet-loss", title: "Driver loses internet", summary: "The phone goes offline mid-route; signals carry on over the LoRa relay with the estimated position." },
+  {
+    id: "signal-failure",
+    title: "Signal 03 failure",
+    summary: "Signal 03's controller goes quiet; its neighbours report it, the server confirms it, the plan is rebuilt without it, and it returns only after its checks pass.",
+  },
+  {
+    id: "internet-loss",
+    title: "Driver loses internet",
+    summary: "The phone goes offline mid-route; the estimated position loses confidence, new greens wait for GPS, and arrival times are recalculated on reconnect.",
+  },
 ];
 
 export const isScenarioId = (x: unknown): x is ScenarioId => SCENARIOS.some((s) => s.id === x);
@@ -88,18 +174,49 @@ export function defaultSettings(route: DemoRoute): DemoSettings {
     return x !== undefined && y !== undefined ? Math.round((x + y) / 2) : fallback;
   };
   const D = route.route.distanceM;
+  const failureWaitS = route.timings.withoutAlive.waitsS.S03 ?? 120;
+  const s03 = along("S03") ?? D * 0.6;
+  const s04 = along("S04");
   return {
+    ...defaultNetworkSettings,
     speed: route.timings.withAlive.journeyS / route.timings.withAlive.presentationS,
     requestLeadS: 60,
     greenLeadS: 20,
     restoreAfterS: 10,
     failedSignalId: "S03",
+    failAtS: 90,
+    // Back 20 s after the ambulance has crossed Signal 03.
+    recoverAtS: Math.round((s03 / D) * route.timings.withAlive.journeyS + failureWaitS + 20),
     confirmTimeoutS: 15,
-    failureWaitS: route.timings.withoutAlive.waitsS.S03 ?? 120,
+    failureWaitS,
     offlineFromM: mid("S02", "S03", D * 0.4),
-    offlineToM: mid("S04", "S05", D * 0.85),
+    // Back 200 m before Signal 04, so its green can still be asked in time.
+    offlineToM: s04 !== undefined ? s04 - 200 : D * 0.8,
+    offlineSpeedFactor: 0.8,
+    gpsFreshS: 2,
+    confidenceZeroS: 90,
+    minConfidence: 0.5,
   };
 }
+
+const networkOf = (s: DemoSettings): NetworkSettings => ({
+  heartbeatS: s.heartbeatS,
+  missedBeats: s.missedBeats,
+  reportsToConfirm: s.reportsToConfirm,
+  suspectTimeoutS: s.suspectTimeoutS,
+  checkBeats: s.checkBeats,
+  loraRangeM: s.loraRangeM,
+  loraHopS: s.loraHopS,
+  selfTestOk: s.selfTestOk,
+});
+
+/** Confidence in the estimated position when the last GPS fix is ageS old. */
+export function confidenceAt(s: Pick<DemoSettings, "gpsFreshS" | "confidenceZeroS">, ageS: number): number {
+  if (ageS <= s.gpsFreshS) return 1;
+  return Math.max(0, Math.min(1, 1 - (ageS - s.gpsFreshS) / Math.max(1e-9, s.confidenceZeroS - s.gpsFreshS)));
+}
+
+const pct = (c: number) => `${Math.round(c * 100)}%`;
 
 /** Plans a scenario: where the ambulance is and what happens, in story seconds. */
 export function planScenario(route: DemoRoute, scenario: ScenarioId, overrides: Partial<DemoSettings> = {}): DemoPlan {
@@ -110,21 +227,26 @@ export function planScenario(route: DemoRoute, scenario: ScenarioId, overrides: 
   const alive = scenario !== "without-alive";
 
   // Where the ambulance waits, and its driving speed. Without ALIVE it waits at every signal;
-  // with ALIVE only at a signal that failed.
+  // with ALIVE only at a signal that failed. While the phone is offline it is slower than its
+  // last GPS speed, so the estimate drifts ahead of it.
   const waits = new Map<string, number>();
   if (!alive) for (const s of signals) waits.set(s.id, t.withoutAlive.waitsS[s.id] ?? 0);
   if (scenario === "signal-failure") waits.set(settings.failedSignalId, settings.failureWaitS);
   const speedMps = D / (alive ? t.withAlive.journeyS : t.withoutAlive.driveS);
+  const slow = scenario === "internet-loss" && settings.offlineFromM < settings.offlineToM ? [settings.offlineFromM, settings.offlineToM] : null;
+  const speedAt = (m: number) => (slow && m >= slow[0] && m < slow[1] ? speedMps * settings.offlineSpeedFactor : speedMps);
 
   const legs: Leg[] = [];
   let atM = 0;
   let atS = 0;
   const driveTo = (toM: number) => {
-    if (toM <= atM) return;
-    const endS = atS + (toM - atM) / speedMps;
-    legs.push({ kind: "drive", fromM: atM, toM, startS: atS, endS });
-    atM = toM;
-    atS = endS;
+    while (atM < toM) {
+      const nextM = Math.min(toM, ...(slow ?? []).filter((b) => b > atM));
+      const endS = atS + (nextM - atM) / speedAt(atM);
+      legs.push({ kind: "drive", fromM: atM, toM: nextM, startS: atS, endS });
+      atM = nextM;
+      atS = endS;
+    }
   };
   const arriveS = new Map<string, number>();
   const leaveS = new Map<string, number>();
@@ -141,10 +263,20 @@ export function planScenario(route: DemoRoute, scenario: ScenarioId, overrides: 
   driveTo(D);
   const durationS = atS;
 
-  const plan: DemoPlan = { scenario, settings, durationS, legs, events: [], route };
+  const plan: DemoPlan = {
+    scenario,
+    settings,
+    durationS,
+    legs,
+    events: [],
+    route,
+    fault: null,
+    offline: null,
+    initialPlan: relayPlan(signals, new Set(), settings.loraRangeM),
+  };
   const events = plan.events;
   const online = (s: number) => {
-    if (scenario !== "internet-loss") return true;
+    if (!slow) return true;
     const m = positionAt(plan, s).distanceAlongM;
     return m < settings.offlineFromM || m >= settings.offlineToM;
   };
@@ -153,10 +285,60 @@ export function planScenario(route: DemoRoute, scenario: ScenarioId, overrides: 
 
   events.push({ atS: 0, kind: "start", text: `${SCENARIOS.find((x) => x.id === scenario)!.title}: leaving ${route.start.name} for ${route.destination.name}` });
 
+  // Signal 03 failure: the signal network decides when the failure is confirmed and when it is back.
+  let failedAtS: number | null = null;
+  if (scenario === "signal-failure") {
+    plan.fault = { signalId: settings.failedSignalId, downAtS: settings.failAtS, upAtS: settings.recoverAtS >= 0 ? settings.recoverAtS : null };
+    const near = (id: string, s: number) => {
+      const a = arriveS.get(id);
+      const l = leaveS.get(id);
+      return a !== undefined && l !== undefined && s >= a - settings.requestLeadS && s <= l + settings.restoreAfterS;
+    };
+    const net = simulateNetwork(signals, networkOf(settings), plan.fault, durationS, near);
+    failedAtS = net.failedAtS;
+    for (const e of net.events) events.push({ ...e, atS: at(e.atS) });
+  }
+
+  // Driver loses internet: the estimate runs on from the last GPS fix at the last GPS speed.
+  if (scenario === "internet-loss" && settings.offlineFromM < settings.offlineToM) {
+    plan.offline = { fromS: timeAtDistance(plan, settings.offlineFromM), toS: timeAtDistance(plan, settings.offlineToM), fromM: settings.offlineFromM, speedMps };
+  }
+  const off = plan.offline;
+  const confidence = (s: number) => (off && s >= off.fromS && s < off.toS ? confidenceAt(settings, s - off.fromS) : 1);
+
+  // Link and position events first, so a green asked at the moment the phone is back is listed after it.
+  if (off) {
+    events.push({ atS: off.fromS, kind: "link", online: false, text: "phone lost its internet: the app keeps its events, the position is estimated from the last GPS fix, signals continue over the LoRa relay" });
+    const lowS = off.fromS + settings.gpsFreshS + (1 - settings.minConfidence) * (settings.confidenceZeroS - settings.gpsFreshS);
+    if (lowS < off.toS) {
+      events.push({ atS: lowS, kind: "position", confidence: settings.minConfidence, text: `position confidence below ${pct(settings.minConfidence)} (last GPS fix ${Math.round(lowS - off.fromS)} s old): no new greens until GPS is back` });
+    }
+    events.push({ atS: off.toS, kind: "link", online: true, text: "phone back online: the app sends the events it kept, GPS position again" });
+    const predictedM = Math.min(D, off.fromM + off.speedMps * (off.toS - off.fromS));
+    const actualM = settings.offlineToM;
+    const errorM = Math.round(predictedM - actualM);
+    const etas = signals.filter((s) => s.distanceAlongM > actualM).map((s) => ({ signalId: s.id, etaS: Math.round((s.distanceAlongM - actualM) / speedMps) }));
+    events.push({
+      atS: off.toS,
+      kind: "position",
+      confidence: 1,
+      errorM,
+      etas,
+      text:
+        `GPS back after ${Math.round(off.toS - off.fromS)} s: the estimate was ${Math.abs(errorM)} m ${errorM >= 0 ? "ahead of" : "behind"} the real position ` +
+        `(${Math.round(predictedM)} m vs ${Math.round(actualM)} m along). Arrival times recalculated: ${etas.map((e) => `${e.signalId} in ${e.etaS} s`).join(", ") || "no signals left"}`,
+    });
+  }
+
   for (const s of signals) {
     const arrive = arriveS.get(s.id)!;
     const leave = leaveS.get(s.id)!;
-    const sig = (atS: number, state: SignalState, text: string, v?: Via) => events.push({ atS: at(atS), kind: "signal", signalId: s.id, state, text: `${s.id} ${s.name}: ${text}`, ...(v ? { via: v } : {}) });
+    const sig = (atS: number, state: SignalState, text: string, v?: Via, extra: Partial<DemoEvent> = {}) =>
+      events.push({ atS: at(atS), kind: "signal", signalId: s.id, state, text: `${s.id} ${s.name}: ${text}`, ...(v ? { via: v } : {}), ...extra });
+    const greenAndRestore = (greenS: number, v: Via) => {
+      sig(greenS, "green", "held green for the ambulance", v);
+      sig(leave + settings.restoreAfterS, "restored", "back to its usual cycle", via(at(leave + settings.restoreAfterS)));
+    };
 
     if (!alive) {
       sig(arrive, "red", `red, ambulance waits ${Math.round(leave - arrive)} s`);
@@ -164,21 +346,47 @@ export function planScenario(route: DemoRoute, scenario: ScenarioId, overrides: 
       continue;
     }
     const reqS = at(arrive - settings.requestLeadS);
-    const v = via(reqS);
-    sig(reqS, "requested", `green requested ${v === "lora" ? "over the LoRa relay (phone offline, estimated position)" : "by the server"}`, v);
+
     if (scenario === "signal-failure" && s.id === settings.failedSignalId) {
-      sig(Math.min(reqS + settings.confirmTimeoutS, arrive), "fault", "no confirmation; driver and control room warned, ambulance will stop and cross with caution", v);
+      if (failedAtS !== null && failedAtS <= reqS) {
+        // Known to be out before its green was due: nothing is asked of it.
+        sig(reqS, "out", "out of the green plan, no green asked; driver warned to stop and cross with caution");
+      } else {
+        // Not confirmed in time: its green is asked for and never confirmed.
+        const v = via(reqS);
+        sig(reqS, "requested", "green requested by the server", v);
+        sig(Math.min(reqS + settings.confirmTimeoutS, arrive), "fault", "no confirmation; driver and control room warned, ambulance will stop and cross with caution", v);
+      }
       sig(leave, "passed", "ambulance crossed with caution");
       continue;
     }
-    sig(Math.max(reqS, arrive - settings.greenLeadS), "green", "held green for the ambulance", v);
-    sig(leave + settings.restoreAfterS, "restored", "back to its usual cycle", via(at(leave + settings.restoreAfterS)));
-  }
 
-  if (scenario === "internet-loss") {
-    const timeAt = (m: number) => timeAtDistance(plan, m);
-    events.push({ atS: timeAt(settings.offlineFromM), kind: "link", online: false, text: "phone lost its internet: the app keeps its events, signals continue over the LoRa relay with the estimated position" });
-    events.push({ atS: timeAt(settings.offlineToM), kind: "link", online: true, text: "phone back online: the app sends the events it kept, GPS position again" });
+    if (off && !online(reqS)) {
+      // Offline when its green is due: asked from the estimate, if the estimate is still trusted.
+      const predictedArriveS = off.fromS + (s.distanceAlongM - off.fromM) / off.speedMps;
+      const askS = at(Math.max(off.fromS, predictedArriveS - settings.requestLeadS));
+      const c = confidence(askS);
+      if (askS < off.toS && c >= settings.minConfidence) {
+        sig(askS, "requested", `green requested over the LoRa relay from the estimated position (confidence ${pct(c)})`, "lora", { confidence: c });
+        greenAndRestore(Math.min(Math.max(askS, predictedArriveS - settings.greenLeadS), arrive), "lora");
+        continue;
+      }
+      if (askS < off.toS) {
+        sig(askS, "withheld", `no new green: the last GPS fix is ${Math.round(askS - off.fromS)} s old (confidence ${pct(c)}, needs ${pct(settings.minConfidence)})`, undefined, { confidence: c });
+      }
+      if (off.toS < arrive) {
+        const ask = at(Math.max(off.toS, reqS));
+        sig(ask, "requested", "green requested by the server from the recalculated arrival time", "server");
+        greenAndRestore(Math.max(ask, arrive - settings.greenLeadS), "server");
+      } else {
+        sig(leave, "passed", "ambulance crossed with caution, no green (position too uncertain)");
+      }
+      continue;
+    }
+
+    const v = via(reqS);
+    sig(reqS, "requested", `green requested ${v === "lora" ? "over the LoRa relay (phone offline, estimated position)" : "by the server"}`, v);
+    greenAndRestore(Math.max(reqS, arrive - settings.greenLeadS), v);
   }
 
   const totalS = Math.round(durationS);
@@ -224,14 +432,32 @@ export function frameAt(plan: DemoPlan, storyS: number): DemoFrame {
   const pos = positionAt(plan, s);
   // OSRM's distance and the geometry's own length differ by a few metres; scale to the geometry.
   const geo = plan.route.route.geometry;
-  const [lat, lng] = pointAlong(geo, pos.distanceAlongM * (lineLengthM(geo) / plan.route.route.distanceM));
+  const scale = lineLengthM(geo) / plan.route.route.distanceM;
+  const [lat, lng] = pointAlong(geo, pos.distanceAlongM * scale);
   const past = plan.events.filter((e) => e.atS <= s);
   const signals = plan.route.signals.map((sig) => {
-    const last = past.filter((e) => e.signalId === sig.id).at(-1);
+    const last = past.filter((e) => e.signalId === sig.id && e.state).at(-1);
     return { id: sig.id, state: last?.state ?? ("normal" as SignalState), via: last?.via ?? null };
   });
+  const net = networkOf(plan.settings);
+  const controllers = plan.route.signals.map((sig: DemoSignal) => ({
+    id: sig.id,
+    up: isUp(plan.fault, sig.id, s),
+    health: past.filter((e) => (e.kind === "network" || e.kind === "brain") && e.signalId === sig.id && e.health).at(-1)?.health ?? ("ok" as Health),
+    lastHeartbeatS: lastHeartbeatS(plan.route.signals, net, plan.fault, sig.id, s),
+  }));
+  const brain = past.filter((e) => e.kind === "brain").at(-1);
   const link = past.filter((e) => e.kind === "link").at(-1);
   const online = link?.online ?? true;
+  const off = plan.offline;
+  const offline = !online && off !== null;
+  const positionAgeS = offline ? s - off.fromS : 0;
+  let estimate: DemoFrame["estimate"] = null;
+  if (offline) {
+    const m = Math.min(plan.route.route.distanceM, off.fromM + off.speedMps * positionAgeS);
+    const [elat, elng] = pointAlong(geo, m * scale);
+    estimate = { distanceAlongM: m, lat: elat, lng: elng };
+  }
   return {
     scenario: plan.scenario,
     storyS: s,
@@ -242,7 +468,13 @@ export function frameAt(plan: DemoPlan, storyS: number): DemoFrame {
     waitingAt: pos.waitingAt,
     online,
     position: online ? "gps" : "estimated",
+    positionAgeS,
+    confidence: offline ? confidenceAt(plan.settings, positionAgeS) : 1,
+    estimate,
     signals,
+    controllers,
+    plan: brain?.plan ?? plan.initialPlan.plan,
+    relay: brain?.relay ?? plan.initialPlan.relay,
     done: s >= plan.durationS,
     simulated: true,
   };
@@ -251,22 +483,23 @@ export function frameAt(plan: DemoPlan, storyS: number): DemoFrame {
 export type DemoStatus = { scenario: ScenarioId; state: "running" | "paused" | "done"; storyS: number; durationS: number; presentationS: number; speed: number };
 
 /**
- * Runs one scenario at a time on a clock. emit("demo:frame", frame) on every tick and
+ * Runs one scenario at a time on a simulated clock. emit("demo:frame", frame) on every tick and
  * emit("demo:event", event) as each planned event comes due; emit("demo:status", status) on
- * start, pause, resume, stop and finish (null after stop).
+ * start, pause, resume, speed change, reset, stop and finish (null after stop).
  */
 export class DemoEngine {
   private plan: DemoPlan | null = null;
   private storyS = 0;
   private lastAt = 0;
   private paused = false;
+  private speed = 1;
   private nextEvent = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private route: DemoRoute,
     private emit: (event: "demo:frame" | "demo:event" | "demo:status", payload: unknown) => void,
-    private opts: { now?: () => number; tickMs?: number; log?: (text: string) => void; autoTick?: boolean } = {},
+    private opts: { now?: () => number; tickMs?: number; log?: (text: string) => void; autoTick?: boolean; onEvent?: (e: DemoEvent, plan: DemoPlan) => void } = {},
   ) {}
 
   private now() {
@@ -281,17 +514,17 @@ export class DemoEngine {
   }
 
   start(scenario: ScenarioId, overrides: Partial<DemoSettings> = {}): DemoStatus {
-    this.stopTimer();
     this.plan = planScenario(this.route, scenario, overrides);
-    this.storyS = 0;
-    this.nextEvent = 0;
-    this.paused = false;
-    this.lastAt = this.now();
+    this.speed = this.plan.settings.speed;
     this.opts.log?.(`demo started: ${scenario} (simulated, illustrative timings)`);
-    if (this.opts.autoTick !== false) this.timer = setInterval(() => this.tick(), this.opts.tickMs ?? 250);
-    this.emit("demo:status", this.status());
-    this.tick();
-    return this.status()!;
+    return this.run();
+  }
+
+  /** Plays the same scenario again from the start, with the same settings and a clean state. */
+  reset(): DemoStatus | null {
+    if (!this.plan) return null;
+    this.opts.log?.(`demo reset: ${this.plan.scenario}`);
+    return this.run();
   }
 
   pause() {
@@ -306,6 +539,15 @@ export class DemoEngine {
     if (!this.plan || !this.paused) return this.status();
     this.paused = false;
     this.lastAt = this.now();
+    this.emit("demo:status", this.status());
+    return this.status();
+  }
+
+  /** Story seconds per presentation second, from now on. */
+  setSpeed(speed: number) {
+    if (!this.plan || !(speed > 0) || !Number.isFinite(speed)) return this.status();
+    this.tick();
+    this.speed = speed;
     this.emit("demo:status", this.status());
     return this.status();
   }
@@ -326,8 +568,8 @@ export class DemoEngine {
       state: this.done() ? "done" : this.paused ? "paused" : "running",
       storyS: this.storyS,
       durationS: p.durationS,
-      presentationS: p.durationS / p.settings.speed,
-      speed: p.settings.speed,
+      presentationS: p.durationS / this.speed,
+      speed: this.speed,
     };
   }
 
@@ -340,15 +582,32 @@ export class DemoEngine {
     const p = this.plan;
     if (!p || this.paused) return;
     const now = this.now();
-    this.storyS = Math.min(p.durationS, this.storyS + ((now - this.lastAt) / 1000) * p.settings.speed);
+    this.storyS = Math.min(p.durationS, this.storyS + ((now - this.lastAt) / 1000) * this.speed);
     this.lastAt = now;
-    while (this.nextEvent < p.events.length && p.events[this.nextEvent].atS <= this.storyS) this.emit("demo:event", p.events[this.nextEvent++]);
+    while (this.nextEvent < p.events.length && p.events[this.nextEvent].atS <= this.storyS) {
+      const e = p.events[this.nextEvent++];
+      this.emit("demo:event", e);
+      this.opts.onEvent?.(e, p);
+    }
     this.emit("demo:frame", frameAt(p, this.storyS));
     if (this.done()) {
       this.stopTimer();
       this.opts.log?.(`demo finished: ${p.scenario}`);
       this.emit("demo:status", this.status());
     }
+  }
+
+  /** Starts the current plan from story time 0. */
+  private run(): DemoStatus {
+    this.stopTimer();
+    this.storyS = 0;
+    this.nextEvent = 0;
+    this.paused = false;
+    this.lastAt = this.now();
+    if (this.opts.autoTick !== false) this.timer = setInterval(() => this.tick(), this.opts.tickMs ?? 250);
+    this.emit("demo:status", this.status());
+    this.tick();
+    return this.status()!;
   }
 
   private done() {

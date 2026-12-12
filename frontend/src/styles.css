@@ -2120,3 +2120,114 @@ p {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- control room (?control) ---------- */
+.control-room {
+  min-height: 100vh;
+  padding: 20px;
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.control-signin {
+  justify-content: center;
+  max-width: 420px;
+}
+.control-signin form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+.control-header,
+.control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.control-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.control-title h1 {
+  margin: 0;
+  font-size: 1.4rem;
+  color: var(--heading);
+}
+.control-room h2 {
+  margin: 0 0 4px;
+  font-size: 1.05rem;
+  color: var(--heading);
+}
+.control-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 400px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.control-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.control-network p {
+  margin: 0 0 8px;
+}
+.control-trip + .control-trip {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.control-signals,
+.control-log-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.control-signals li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.control-signal-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.control-log-list {
+  max-height: calc(100vh - 190px);
+  overflow-y: auto;
+  font-size: 0.9rem;
+}
+.control-log-list li {
+  display: grid;
+  grid-template-columns: 76px 84px 1fr;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+.control-log-list time {
+  font-variant-numeric: tabular-nums;
+}
+.control-filter {
+  width: auto;
+  padding: 6px 10px;
+}
+@media (max-width: 860px) {
+  .control-grid {
+    grid-template-columns: 1fr;
+  }
+  .control-log-list li {
+    grid-template-columns: 64px 1fr;
+  }
+  .control-log-list li > span:last-child {
+    grid-column: 1 / -1;
+  }
+}

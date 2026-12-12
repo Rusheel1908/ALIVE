@@ -4,15 +4,22 @@ import express from "express";
 import cors from "cors";
 import { Server } from "socket.io";
 import { AuthError, AuthService } from "./auth.js";
-import { authRoutes } from "./authRoutes.js";
+import { adminOnly, authRoutes, sameText } from "./authRoutes.js";
 import { cameraRoutes } from "./camera.js";
 import { config } from "./config.js";
-import { Coordinator, type Log } from "./coordinator.js";
+import { Coordinator } from "./coordinator.js";
 import { Dedupe, handleEvent } from "./events.js";
+import { LiveLog, type Log } from "./liveLog.js";
 
 /** Builds the HTTP and Socket.IO server without starting it (tests start it on a free port). */
-export function createAliveServer(deps: { db: DatabaseSync; log: Log; auth?: AuthService; adminKey?: string; eyeUrl?: string }) {
-  const { db, log } = deps;
+export function createAliveServer(deps: { db: DatabaseSync; log?: Log; auth?: AuthService; adminKey?: string; eyeUrl?: string }) {
+  const { db } = deps;
+  const adminKey = deps.adminKey ?? config.adminKey;
+  const liveLog = new LiveLog();
+  const log: Log = (text, kind, meta) => {
+    liveLog.add(text, kind, meta);
+    deps.log?.(text, kind, meta);
+  };
   const auth = deps.auth ?? new AuthService(db, config, Date.now, log);
 
   const app = express();
@@ -20,27 +27,62 @@ export function createAliveServer(deps: { db: DatabaseSync; log: Log; auth?: Aut
   app.use(express.json({ limit: "1mb" }));
 
   const httpServer = createServer(app);
-  const io = new Server(httpServer, { cors: { origin: config.clientOrigin } });
+  // linkOnline is the demo network switch (below). While it is off, new connections fail at the
+  // transport level, which clients treat as a network fault and keep retrying (a refusal in the
+  // auth check would make them give up). The control room connects with role=control and is
+  // never cut off.
+  let linkOnline = true;
+  const io = new Server(httpServer, {
+    cors: { origin: config.clientOrigin },
+    allowRequest: (req, done) => done(null, linkOnline || new URL(req.url ?? "/", "http://x").searchParams.get("role") === "control"),
+  });
+  const control = io.of("/control");
 
   const driverRoom = (driverId: string) => `driver:${driverId}`;
   const coordinator = new Coordinator((driverId, msg) => io.to(driverRoom(driverId)).emit("signal:status", msg), log);
   const dedupe = new Dedupe();
 
+  // ---------- network switch (demo) ----------
+  // Off = the phones lose their link to the server. The app keeps its events and retries; the
+  // signals keep going on the LoRa relay and the estimated position. On = the app reconnects
+  // and sends what it kept.
+  const setNetwork = (online: boolean) => {
+    if (online === linkOnline) return;
+    linkOnline = online;
+    log(online ? "network switch ON: phones can reach the server again" : "network switch OFF: phones cut off from the server, signals continue on LoRa", "network");
+    // Drop the connection itself (not a server "disconnect"), so the app sees a network fault and retries.
+    if (!online) for (const s of io.of("/").sockets.values()) s.conn.close();
+    control.emit("network", { online });
+  };
+
   app.get("/health", (_req, res) => {
     res.json({ status: "ok", service: "alive-backend" });
   });
 
-  app.use(authRoutes(auth, deps.adminKey ?? config.adminKey));
+  app.use(authRoutes(auth, adminKey));
 
   /** Live trips and their signal states, for debugging and the demo. */
   app.get("/api/trips", (_req, res) => {
     res.json(coordinator.trips());
   });
 
+  app.get("/api/admin/network", adminOnly(adminKey), (_req, res) => {
+    res.json({ online: linkOnline });
+  });
+  app.post("/api/admin/network", adminOnly(adminKey), (req, res) => {
+    if (typeof req.body?.online !== "boolean") {
+      res.status(400).json({ error: "send { online: true | false }" });
+      return;
+    }
+    setNetwork(req.body.online);
+    res.json({ online: linkOnline });
+  });
+
   app.use(cameraRoutes({ coordinator, log, eyeUrl: deps.eyeUrl ?? config.eyeUrl, cameraKey: config.cameraKey }));
 
-  // Driver connections: the app sends { token, driverId } from its login session.
-  // Only approved drivers with a live session may connect.
+  // ---------- driver app ----------
+  // The app sends { token, driverId } from its login session. Only approved drivers with a live
+  // session may connect.
   io.use((socket, next) => {
     const { token, driverId } = socket.handshake.auth ?? {};
     try {
@@ -56,7 +98,7 @@ export function createAliveServer(deps: { db: DatabaseSync; log: Log; auth?: Aut
 
   io.on("connection", (socket) => {
     const driverId: string = socket.data.driverId;
-    log(`driver ${driverId} connected (${socket.id})`);
+    log(`driver ${driverId} connected`, "driver", { driverId });
     void socket.join(driverRoom(driverId));
 
     // After a reconnect the app gets the current signal states straight away.
@@ -67,8 +109,33 @@ export function createAliveServer(deps: { db: DatabaseSync; log: Log; auth?: Aut
       if (typeof ack === "function") ack(result);
     });
 
-    socket.on("disconnect", (reason) => log(`driver ${driverId} disconnected (${reason})`));
+    socket.on("disconnect", (reason) => log(`driver ${driverId} disconnected (${reason})`, "driver", { driverId }));
   });
 
-  return { app, httpServer, io, coordinator, auth };
+  // ---------- control room ----------
+  // Live log, live trips and the network switch, for the demo. Needs the admin key.
+  control.use((socket, next) => {
+    const key = socket.handshake.auth?.adminKey;
+    if (!adminKey || typeof key !== "string" || !sameText(key, adminKey)) next(new Error(adminKey ? "unauthorized" : "control room is off (set ADMIN_KEY)"));
+    else next();
+  });
+
+  control.on("connection", (socket) => {
+    socket.emit("log:backlog", liveLog.recent());
+    socket.emit("network", { online: linkOnline });
+    socket.emit("trips", coordinator.trips());
+    socket.on("network:set", (online: unknown, ack?: unknown) => {
+      if (typeof online === "boolean") setNetwork(online);
+      if (typeof ack === "function") ack({ online: linkOnline });
+    });
+  });
+
+  liveLog.subscribe((entry) => control.emit("log", entry));
+  // Trip positions change with every GPS fix, so the control room gets a fresh copy each second.
+  const tripsTimer = setInterval(() => {
+    if (control.sockets.size) control.emit("trips", coordinator.trips());
+  }, 1_000);
+  httpServer.on("close", () => clearInterval(tripsTimer));
+
+  return { app, httpServer, io, coordinator, auth, liveLog, setNetwork };
 }

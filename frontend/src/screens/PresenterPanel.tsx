@@ -6,10 +6,12 @@
  * The server can start (with a speed), pause, resume and stop a scenario. Live Signal 03
  * fail / restore, the demo network switch and "complete trip" need back-end commands that do
  * not exist yet (tasks R2 to R4), so those buttons are shown but disabled.
+ * The Comparison button opens the without / with ALIVE comparison full screen (see Comparison).
  */
 import { useMemo, useState } from 'react'
 import { Button, Card, Chip, Segmented, type Tone } from '../components/ui'
 import { DemoMap } from '../components/DemoMap'
+import { ComparisonOverlay } from './Comparison'
 import { clock, predictedPosition, type DemoEvent, type DemoRoute, type DemoScenario, type DemoStatus, type DemoView, type ScenarioId } from '../services/demo'
 
 type Pace = '0.5' | '1' | '2' | '4'
@@ -51,6 +53,7 @@ export function PresenterPanel({ theme, connected, route, scenarios, loadError, 
   const [pace, setPace] = useState<Pace>('1')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [comparing, setComparing] = useState(false)
 
   const run = async (c: DemoCommand) => {
     setBusy(true)
@@ -76,6 +79,8 @@ export function PresenterPanel({ theme, connected, route, scenarios, loadError, 
   const frame = view.frame
   const progress = status ? Math.min(1, status.storyS / Math.max(1, status.durationS)) : 0
   const off = !connected || busy
+  // The comparison is the natural next step once the without or with ALIVE run has finished.
+  const compareNext = status?.state === 'done' && (status.scenario === 'without-alive' || status.scenario === 'with-alive')
 
   return (
     <section className="presenter">
@@ -126,6 +131,12 @@ export function PresenterPanel({ theme, connected, route, scenarios, loadError, 
               Reset
             </Button>
           </div>
+
+          <span className="presenter-label">For the audience</span>
+          <Button variant={compareNext ? 'primary' : 'secondary'} className="presenter-compare" onClick={() => setComparing(true)} disabled={!route} aria-haspopup="dialog">
+            Comparison: without vs with ALIVE
+          </Button>
+          {compareNext && <p className="muted presenter-summary">Scenario finished. Show the comparison full screen; Esc closes it.</p>}
 
           <span className="presenter-label">Live controls</span>
           <div className="presenter-buttons">
@@ -193,6 +204,7 @@ export function PresenterPanel({ theme, connected, route, scenarios, loadError, 
           </ol>
         </Card>
       </div>
+      {comparing && route && <ComparisonOverlay route={route} onClose={() => setComparing(false)} />}
     </section>
   )
 }

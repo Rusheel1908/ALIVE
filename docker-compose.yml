@@ -7,6 +7,7 @@ services:
       PORT: 4000
       CLIENT_ORIGIN: http://localhost:5173
       EYE_URL: http://dr-darwin-eye:8000
+      BRAIN_URL: http://dr-darwin-brain:8100
       DB_PATH: /app/data/alive.db
       # Admin key to approve drivers (empty = admin routes off); or approve automatically after N seconds.
       ADMIN_KEY: ${ADMIN_KEY:-}
@@ -17,6 +18,7 @@ services:
       - alive-data:/app/data
     depends_on:
       - dr-darwin-eye
+      - dr-darwin-brain
 
   frontend:
     build:
@@ -35,6 +37,22 @@ services:
       - "8000:8000"
     environment:
       AMBULANCE_THRESHOLD: "0.80"
+
+  # Dr Darwin Brain: ETA to each signal, LoRa relay plan, offline rerouting (POST /plan, /eta, /reroute)
+  dr-darwin-brain:
+    build:
+      context: ./dr-darwin/brain
+      # the driver app's signal snapshot, so the Brain uses the same signal IDs
+      additional_contexts:
+        appdata: ./frontend/public/data
+    ports:
+      - "8100:8100"
+    environment:
+      LORA_RANGE_M: ${LORA_RANGE_M:-1500}
+      LORA_HOP_MS: 400
+      GREEN_LEAD_S: 15
+      GREEN_LEAD_M: 150
+      MIN_HOLD_S: 10
 
 volumes:
   alive-data:

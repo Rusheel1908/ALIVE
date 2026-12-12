@@ -15,6 +15,8 @@ export const config = {
 
   // ---------- driver accounts ----------
   dbPath: process.env.DB_PATH ?? "data/alive.db",
+  /** The shared demo route (built by scripts/build-demo-route.ts), served at GET /api/demo/route. */
+  demoRoutePath: process.env.DEMO_ROUTE_PATH ?? "data/demo-route.json",
   /** Needed for the hospital admin routes (approve / reject drivers). Empty turns them off. */
   adminKey: process.env.ADMIN_KEY ?? "",
   /**

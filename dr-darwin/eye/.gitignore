@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+data/
+runs/
+# pretrained weights Ultralytics downloads into this folder
+/*.pt
+# our trained model in models/ IS committed (small, teammates need it)

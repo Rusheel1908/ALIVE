@@ -7,10 +7,10 @@
  * fail / restore, the demo network switch and "complete trip" need back-end commands that do
  * not exist yet (tasks R2 to R4), so those buttons are shown but disabled.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Button, Card, Chip, Segmented, type Tone } from '../components/ui'
 import { DemoMap } from '../components/DemoMap'
-import { clock, fetchDemoRoute, fetchDemoScenarios, predictedPosition, type DemoEvent, type DemoRoute, type DemoScenario, type DemoStatus, type DemoView, type ScenarioId } from '../services/demo'
+import { clock, predictedPosition, type DemoEvent, type DemoRoute, type DemoScenario, type DemoStatus, type DemoView, type ScenarioId } from '../services/demo'
 
 type Pace = '0.5' | '1' | '2' | '4'
 const paces: { value: Pace; label: string }[] = [
@@ -25,6 +25,10 @@ export type DemoCommand = { cmd: 'start'; scenario: ScenarioId; speed: number } 
 type Props = {
   theme: 'light' | 'dark'
   connected: boolean
+  /** The demo route and scenarios, loaded once by the control room (the server dashboard uses the route too). */
+  route: DemoRoute | null
+  scenarios: DemoScenario[]
+  loadError: string
   status: DemoStatus | null
   view: DemoView
   events: DemoEvent[]
@@ -42,23 +46,11 @@ function eventTone(e: DemoEvent): Tone {
 
 const stateText: Record<DemoStatus['state'], string> = { running: 'Running', paused: 'Paused', done: 'Finished' }
 
-export function PresenterPanel({ theme, connected, status, view, events, send }: Props) {
-  const [route, setRoute] = useState<DemoRoute | null>(null)
-  const [scenarios, setScenarios] = useState<DemoScenario[]>([])
-  const [loadError, setLoadError] = useState('')
+export function PresenterPanel({ theme, connected, route, scenarios, loadError, status, view, events, send }: Props) {
   const [picked, setPicked] = useState<ScenarioId>('without-alive')
   const [pace, setPace] = useState<Pace>('1')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    Promise.all([fetchDemoRoute(), fetchDemoScenarios()])
-      .then(([r, s]) => {
-        setRoute(r)
-        setScenarios(s)
-      })
-      .catch(() => setLoadError('Could not load the demo route from the server.'))
-  }, [])
 
   const run = async (c: DemoCommand) => {
     setBusy(true)

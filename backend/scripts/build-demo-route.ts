@@ -14,7 +14,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { projectOnLine, withoutAliveTotalS, type DemoRoute, type DemoSignal, type LatLngTuple, type NamedPoint } from "../src/demoRoute.js";
+import { haversineM, projectOnLine, withoutAliveTotalS, type DemoRoute, type DemoSignal, type LatLngTuple, type NamedPoint } from "../src/demoRoute.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const OUT = resolve(here, "../data/demo-route.json");
@@ -108,32 +108,65 @@ function junctionsOnRoute(line: LatLngTuple[], lengthM: number): Junction[] {
   return groups;
 }
 
-/** Junction names from OSM node tags (name / junction:name), where OSM has one. Best effort. */
-async function osmJunctionNames(ids: number[]): Promise<Map<number, string>> {
-  const names = new Map<number, string>();
-  const q = `[out:json][timeout:25];node(id:${ids.join(",")});out tags;`;
-  for (const server of [
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-  ]) {
+type OsmElement = { id: number; tags?: Record<string, string>; lat?: number; lon?: number; center?: { lat: number; lon: number }; geometry?: { lat: number; lon: number }[] };
+const OVERPASS_SERVERS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
+
+/** Runs an Overpass query, trying each server in turn, twice. Null if none answers. */
+async function overpass(q: string): Promise<OsmElement[] | null> {
+  for (const [round, server] of [...OVERPASS_SERVERS, ...OVERPASS_SERVERS].entries()) {
+    if (round === OVERPASS_SERVERS.length) await new Promise((r) => setTimeout(r, 10_000)); // busy everywhere: wait, then go round again
     try {
-      const r = await getJson<{ elements: { id: number; tags?: Record<string, string> }[] }>(server, {
-        method: "POST",
-        body: new URLSearchParams({ data: q }),
-      });
-      for (const e of r.elements) {
-        const n = e.tags?.["junction:name"] ?? e.tags?.name ?? e.tags?.["name:en"];
-        if (n) names.set(e.id, n);
-      }
-      return names;
+      const r = await getJson<{ elements: OsmElement[] }>(server, { method: "POST", body: new URLSearchParams({ data: q }) });
+      return r.elements;
     } catch (e) {
       console.warn(`Overpass ${server} failed (${(e as Error).message}), trying the next one`);
     }
   }
-  console.warn("no Overpass server answered: naming junctions after their roads");
+  return null;
+}
+
+/** Junction names from OSM node tags (name / junction:name), where OSM has one. Best effort. */
+async function osmJunctionNames(ids: number[]): Promise<Map<number, string>> {
+  const names = new Map<number, string>();
+  const elements = await overpass(`[out:json][timeout:25];node(id:${ids.join(",")});out tags;`);
+  if (!elements) console.warn("no Overpass server answered: naming junctions after their roads");
+  for (const e of elements ?? []) {
+    const n = e.tags?.["junction:name"] ?? e.tags?.name ?? e.tags?.["name:en"];
+    if (n) names.set(e.id, n);
+  }
   return names;
+}
+
+const CROSS_STREET_M = 40; // a named street this close counts as the cross street
+const LANDMARK_M = 150; // otherwise name it after a well-known landmark (park, place of worship, school, hospital) this close
+
+/**
+ * A name for a demo point that is not on a real signal: its road and the nearest cross street,
+ * else its road and the nearest landmark, so two points on the same road can be told apart.
+ */
+async function demoPointName(p: LatLngTuple, road: string | undefined, along: number): Promise<string> {
+  const fallback = road ? `Demo point on ${road}` : `Demo point at ${(along / 1000).toFixed(1)} km`;
+  const at = `${p[0]},${p[1]}`;
+  const elements = await overpass(
+    `[out:json][timeout:25];(way(around:${CROSS_STREET_M},${at})[highway][name];nwr(around:${LANDMARK_M},${at})[name][leisure=park];nwr(around:${LANDMARK_M},${at})[name][amenity~"^(place_of_worship|school|college|university|hospital)$"];);out tags center geom;`,
+  );
+  if (!elements) return fallback;
+  const distance = (e: OsmElement) => {
+    if (e.geometry && e.geometry.length > 1) return projectOnLine(p, e.geometry.map((q): LatLngTuple => [q.lat, q.lon])).offset;
+    const q = e.center ?? e.geometry?.[0] ?? (e.lat !== undefined ? { lat: e.lat, lon: e.lon! } : null);
+    return q ? haversineM(p, [q.lat, q.lon]) : Infinity;
+  };
+  const nearest = (list: OsmElement[]) => list.map((e) => ({ name: e.tags!.name, d: distance(e) })).sort((a, b) => a.d - b.d)[0]?.name;
+  const cross = nearest(elements.filter((e) => e.tags?.highway && e.tags.name !== road));
+  if (cross) return road ? `Demo point: ${road} × ${cross}` : `Demo point at ${cross}`;
+  const landmark = nearest(elements.filter((e) => !e.tags?.highway));
+  if (landmark) return `${fallback}, near ${landmark}`;
+  return fallback;
 }
 
 async function main() {
@@ -171,11 +204,15 @@ async function main() {
     await pause();
     const hit = (await nominatim("reverse", { lat: String(p[0]), lon: String(p[1]), zoom: "17" }).catch(() => null)) as (NominatimHit & { address?: { road?: string } }) | null;
     const road = hit?.address?.road;
-    const name = road ? `Demo point on ${road}` : `Demo point at ${(along / 1000).toFixed(1)} km`;
+    const name = await demoPointName(p, road, along);
     signals.push({ id: "", name, lat: p[0], lng: p[1], distanceAlongM: Math.round(along), osmNodeId: null, demoPoint: true });
   }
   if (signals.some((s) => s.osmNodeId === null)) console.log(`only ${picked.length} real signal junctions: the rest are plain demo points on the route (osmNodeId null)`);
   signals.sort((a, b) => a.distanceAlongM - b.distanceAlongM).forEach((s, i) => (s.id = `S0${i + 1}`));
+  // Every signal must be told apart on screen: add the distance to any name that is still shared.
+  for (const s of signals) {
+    if (signals.filter((o) => o.name === s.name).length > 1) s.name = `${s.name} (${(s.distanceAlongM / 1000).toFixed(1)} km)`;
+  }
 
   const out: DemoRoute = {
     start,

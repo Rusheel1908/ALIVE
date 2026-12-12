@@ -6,6 +6,9 @@ services:
     environment:
       PORT: 4000
       CLIENT_ORIGIN: http://localhost:5173
+      EYE_URL: http://dr-darwin-eye:8000
+    depends_on:
+      - dr-darwin-eye
 
   frontend:
     build:
@@ -17,4 +20,10 @@ services:
     depends_on:
       - backend
 
-  # dr-darwin (Python AI) will be added here later
+  # Dr Darwin Eye: is there really an ambulance? (POST /check, GET /health)
+  dr-darwin-eye:
+    build: ./dr-darwin/eye
+    ports:
+      - "8000:8000"
+    environment:
+      AMBULANCE_THRESHOLD: "0.80"

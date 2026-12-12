@@ -1,5 +1,5 @@
 import { config } from "./config.js";
-import { ALIVE_EVENT_TYPES, type AliveEvent, type EventAck, type GpsPayload, type SignalSummary } from "./contract.js";
+import { ALIVE_EVENT_TYPES, type AliveEvent, type EventAck, type GpsPayload, type RouteSummary, type SignalSummary } from "./contract.js";
 import type { Coordinator, Log } from "./coordinator.js";
 
 /** Remembers event ids for a while so events re-sent after a reconnect are applied once. */
@@ -63,6 +63,21 @@ function parseGps(p: Record<string, unknown>): GpsPayload | null {
   };
 }
 
+/** The route the app chose, if usable (only Dr Darwin Brain needs it). */
+export function parseRoute(raw: unknown): RouteSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.geometry)) return null;
+  const geometry = r.geometry.filter((p): p is [number, number] => Array.isArray(p) && p.length === 2 && isNum(p[0]) && isNum(p[1]));
+  if (geometry.length < 2) return null;
+  return {
+    geometry,
+    distanceM: isNum(r.distanceM) ? r.distanceM : 0,
+    durationS: isNum(r.durationS) ? r.durationS : 0,
+    provider: isStr(r.provider) ? r.provider : "",
+  };
+}
+
 /**
  * Applies one event from a connected driver. Events that can never apply are answered
  * ok with `ignored`, because `ok: false` makes the app retry them forever.
@@ -94,8 +109,9 @@ export function handleEvent(raw: unknown, socketDriverId: string, deps: { coordi
     case "hospital_changed": {
       const signals = parseSignals(payload.signals);
       if (!signals) return { ok: true, ignored: "bad signals" };
-      if (evt.type === "trip_started") coordinator.startTrip(evt.driverId, trip, signals, now);
-      else coordinator.changeRoute(trip, signals, now);
+      const route = parseRoute(payload.route);
+      if (evt.type === "trip_started") coordinator.startTrip(evt.driverId, trip, signals, now, route);
+      else coordinator.changeRoute(trip, signals, now, route);
       break;
     }
     case "gps": {

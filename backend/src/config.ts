@@ -10,6 +10,8 @@ export const config = {
   cameraKey: process.env.CAMERA_KEY ?? "",
   /** Dr Darwin Eye, which checks camera frames for a real ambulance. */
   eyeUrl: (process.env.EYE_URL ?? "http://localhost:8000").replace(/\/+$/, ""),
+  /** Dr Darwin Brain, which plans the LoRa relay and the ETA to each signal. Empty = off. */
+  brainUrl: (process.env.BRAIN_URL ?? "").replace(/\/+$/, ""),
 
   // ---------- driver accounts ----------
   dbPath: process.env.DB_PATH ?? "data/alive.db",

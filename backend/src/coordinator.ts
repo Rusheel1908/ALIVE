@@ -18,6 +18,7 @@
  */
 import { config } from "./config.js";
 import type { GpsPayload, SignalState, SignalStatusMessage, SignalSummary } from "./contract.js";
+import type { Log } from "./liveLog.js";
 
 export type Junction = SignalSummary & {
   state: SignalState;
@@ -48,7 +49,6 @@ export type Run = {
 };
 
 export type Emit = (driverId: string, msg: SignalStatusMessage) => void;
-export type Log = (line: string) => void;
 
 /** Where live trips are kept between restarts (see trips.ts). */
 export interface RunStore {
@@ -86,7 +86,7 @@ export class Coordinator {
     const run: Run = { tripId, driverId, junctions: [], alongM: 0, speedMps: config.defaultSpeedMps, lastGpsAt: now };
     run.junctions = this.newJunctions(signals, now);
     this.runs.set(tripId, run);
-    this.log(`trip ${tripId} started by ${driverId}: ${run.junctions.length} signal(s), alerting the first`);
+    this.log(`trip ${tripId} started by ${driverId}: ${run.junctions.length} signal(s), alerting the first`, "trip", { tripId, driverId });
     this.save(run, now);
     this.tick(now);
   }
@@ -113,7 +113,7 @@ export class Coordinator {
     // The app measures distance along the new route from where the ambulance is now.
     run.alongM = 0;
     run.lastGpsAt = now;
-    this.log(`trip ${tripId} rerouted: ${run.junctions.length} signal(s), ${fresh.length} new`);
+    this.log(`trip ${tripId} rerouted: ${run.junctions.length} signal(s), ${fresh.length} new`, "trip", { tripId });
     this.save(run, now);
     this.tick(now);
   }
@@ -124,7 +124,7 @@ export class Coordinator {
     const ids = new Set(signalIds);
     // Signals already passed stay on the trip: they count towards its time saved.
     run.junctions = run.junctions.filter((j) => j.state === "passed" || !ids.has(j.id));
-    if (ids.size) this.log(`trip ${tripId}: released ${[...ids].join(", ")} back to normal`);
+    if (ids.size) this.log(`trip ${tripId}: released ${[...ids].join(", ")} back to normal`, "trip", { tripId });
     this.save(run, now);
   }
 
@@ -133,7 +133,7 @@ export class Coordinator {
     const run = this.runs.get(tripId);
     if (!run) return undefined;
     this.runs.delete(tripId);
-    this.log(`trip ${tripId} ended (${reason}); all its signals back to normal`);
+    this.log(`trip ${tripId} ended (${reason}); all its signals back to normal`, "trip", { tripId });
     this.store?.end(run, reason, now);
     return run;
   }
@@ -209,7 +209,7 @@ export class Coordinator {
         if (ACTIVE.includes(j.state) && now >= (j.holdUntil ?? Infinity)) {
           j.cooldownUntil = now + config.regreenCooldownS * 1000;
           j.timedOutAt = now;
-          this.log(`trip ${run.tripId}: ${j.name} timed out (ambulance did not arrive), back to normal`);
+          this.log(`trip ${run.tripId}: ${j.name} timed out (ambulance did not arrive), back to normal`, "signal", { tripId: run.tripId, signalId: j.id });
           this.set(run, j, "priority_requested", false, "timeout", now);
         }
       }
@@ -276,7 +276,7 @@ export class Coordinator {
     j.state = state;
     j.verified = verified;
     j.source = source;
-    this.log(`trip ${run.tripId}: ${j.name} → ${state}${verified ? " (verified)" : ""} [${source}]`);
+    this.log(`trip ${run.tripId}: ${j.name} → ${state}${verified ? " (verified)" : ""} [${source}]`, "signal", { tripId: run.tripId, signalId: j.id });
     this.emit(run.driverId, this.message(run, j, now));
     this.save(run, now);
   }

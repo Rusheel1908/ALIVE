@@ -1,7 +1,8 @@
 import { config } from "./config.js";
 import { ALIVE_EVENT_TYPES, type AliveEvent, type EventAck, type GpsPayload, type SignalSummary } from "./contract.js";
 import type { DatabaseSync } from "node:sqlite";
-import type { Coordinator, Log } from "./coordinator.js";
+import type { Coordinator } from "./coordinator.js";
+import type { Log } from "./liveLog.js";
 import type { TripService } from "./trips.js";
 
 /**
@@ -90,11 +91,11 @@ export function handleEvent(
   const { coordinator, dedupe, log, now, trips } = deps;
   const evt = parseEvent(raw);
   if (typeof evt === "string") {
-    log(`ignored event from ${socketDriverId}: ${evt}`);
+    log(`ignored event from ${socketDriverId}: ${evt}`, "driver", { driverId: socketDriverId });
     return { ok: true, ignored: evt };
   }
   if (evt.driverId !== socketDriverId) {
-    log(`ignored ${evt.type} from ${socketDriverId}: driverId ${evt.driverId} does not match the connection`);
+    log(`ignored ${evt.type} from ${socketDriverId}: driverId ${evt.driverId} does not match the connection`, "driver", { driverId: socketDriverId });
     return { ok: true, ignored: "driver mismatch" };
   }
   // GPS is never queued or re-sent by the app, so it skips the repeat check.
@@ -110,7 +111,7 @@ export function handleEvent(
 
   switch (evt.type) {
     case "duty_changed":
-      log(`${evt.driverId} is ${payload.onDuty ? "on" : "off"} duty`);
+      log(`driver ${evt.driverId} is ${payload.onDuty ? "on" : "off"} duty`, "driver", { driverId: evt.driverId });
       break;
     case "trip_started":
     case "hospital_changed": {
@@ -144,7 +145,7 @@ export function handleEvent(
       if (isStr(payload.signalId)) coordinator.passedByApp(trip, payload.signalId, now);
       break;
     case "hospital_arrival":
-      log(`trip ${trip} arrived at hospital${payload.confirmedByDriver ? " (confirmed by driver, GPS not near)" : ""}`);
+      log(`trip ${trip} arrived at hospital${payload.confirmedByDriver ? " (confirmed by driver, GPS not near)" : ""}`, "trip", { tripId: trip });
       trips?.arrived(trip, happenedAt);
       break;
     case "trip_completed":

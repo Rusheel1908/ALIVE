@@ -12,7 +12,8 @@
  */
 import { Readable } from "node:stream";
 import { Router, type NextFunction, type Request, type Response } from "express";
-import type { Coordinator, Log } from "./coordinator.js";
+import type { Coordinator } from "./coordinator.js";
+import type { Log } from "./liveLog.js";
 
 /** What Dr Darwin Eye answers (dr-darwin/eye/app.py). */
 export type EyeResult = { junction: string; ambulance: boolean; confidence: number; label: string; clues?: Record<string, number | null> };
@@ -34,7 +35,7 @@ export function cameraRoutes(deps: { coordinator: Coordinator; log: Log; eyeUrl:
 
   const passage = (signalId: string, tripId: string | undefined, how: string) => {
     const matched = coordinator.cameraPassage(signalId, Date.now(), tripId);
-    log(`camera at ${signalId}: ambulance passage ${how}, ${matched ? "confirmed" : "but no live trip expects it"}`);
+    log(`camera at ${signalId}: ambulance passage ${how}, ${matched ? "confirmed" : "but no live trip expects it"}`, "camera", { signalId, tripId });
     return matched;
   };
 
@@ -68,7 +69,7 @@ export function cameraRoutes(deps: { coordinator: Coordinator; log: Log; eyeUrl:
         signal: AbortSignal.timeout(EYE_TIMEOUT_MS),
       } as RequestInit);
     } catch (e) {
-      log(`camera check failed: Dr Darwin Eye at ${eyeUrl} not reachable (${(e as Error).message})`);
+      log(`camera check failed: Dr Darwin Eye at ${eyeUrl} not reachable (${(e as Error).message})`, "camera");
       res.status(502).json({ ok: false, error: "eye_unavailable" });
       return;
     }
@@ -82,7 +83,7 @@ export function cameraRoutes(deps: { coordinator: Coordinator; log: Log; eyeUrl:
     const tripId = typeof req.query.tripId === "string" ? req.query.tripId : undefined;
     const confidence = `${Math.round(body.confidence * 100)}%`;
     if (!body.ambulance) {
-      log(`camera at ${body.junction}: eye sees no ambulance (${body.label}, ${confidence})`);
+      log(`camera at ${body.junction}: eye sees no ambulance (${body.label}, ${confidence})`, "camera", { signalId: body.junction });
       res.json({ ok: true, ambulance: false, matched: false, eye: body });
       return;
     }

@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+data/
+runs/
+# pretrained weights Ultralytics downloads into this folder (e.g. yolo26n-cls.pt for training)
+/*.pt
+# models/ IS committed: eye-cls.pt (ours) + yolo26n.pt (detector), so the Eye works offline

@@ -6,12 +6,17 @@ services:
     environment:
       PORT: 4000
       CLIENT_ORIGIN: http://localhost:5173
+      EYE_URL: http://dr-darwin-eye:8000
       DB_PATH: /app/data/alive.db
       # Admin key to approve drivers (empty = admin routes off); or approve automatically after N seconds.
       ADMIN_KEY: ${ADMIN_KEY:-}
       AUTO_APPROVE_S: ${AUTO_APPROVE_S:-0}
+      # Optional key junction cameras must send in the x-camera-key header.
+      CAMERA_KEY: ${CAMERA_KEY:-}
     volumes:
       - alive-data:/app/data
+    depends_on:
+      - dr-darwin-eye
 
   frontend:
     build:
@@ -23,7 +28,13 @@ services:
     depends_on:
       - backend
 
-  # dr-darwin (Python AI) will be added here later
+  # Dr Darwin Eye: is there really an ambulance? (POST /check, GET /health)
+  dr-darwin-eye:
+    build: ./dr-darwin/eye
+    ports:
+      - "8000:8000"
+    environment:
+      AMBULANCE_THRESHOLD: "0.80"
 
 volumes:
   alive-data:

@@ -15,6 +15,7 @@ test("demo route: 5 demo signals S01..S05 in driving order, on the route, and ti
   assert.ok(r.route.distanceM > 0 && r.route.durationS > 0);
 
   assert.deepEqual(r.signals.map((s) => s.id), ["S01", "S02", "S03", "S04", "S05"]);
+  assert.equal(new Set(r.signals.map((s) => s.name)).size, r.signals.length, "every signal has its own name");
   for (let i = 1; i < r.signals.length; i++) assert.ok(r.signals[i].distanceAlongM > r.signals[i - 1].distanceAlongM, `${r.signals[i].id} after ${r.signals[i - 1].id}`);
   for (const s of r.signals) {
     assert.equal(s.demoPoint, true);

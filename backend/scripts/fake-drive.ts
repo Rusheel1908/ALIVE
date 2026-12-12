@@ -6,6 +6,8 @@
  *   npm run fake-drive                      drive at 12 m/s (about 43 km/h), in real time
  *   npm run fake-drive -- --speed 40        drive faster for a quick check
  *   npm run fake-drive -- --camera          also report each passage as the camera would
+ *   npm run fake-drive -- --eye-image a.jpg at each signal, send this photo through Dr Darwin Eye
+ *                                           (POST /api/camera/check), as a junction camera would
  *   npm run fake-drive -- --stall 900       stop at 900 m so the signal ahead times out
  *   BACKEND_URL=http://host:4000 npm run fake-drive
  *
@@ -15,6 +17,8 @@
  */
 import { io } from "socket.io-client";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import type { AliveEventType, EventAck, SignalStatusMessage } from "../src/contract.js";
 
 const url = process.env.BACKEND_URL ?? "http://localhost:4000";
@@ -28,6 +32,9 @@ const value = (name: string, fallback: number) => {
 const speedMps = value("speed", 12);
 const stallAtM = value("stall", Infinity);
 const camera = flag("camera");
+const eyeImageArg = args.indexOf("--eye-image");
+const eyeImage = eyeImageArg >= 0 ? args[eyeImageArg + 1] : undefined;
+const eyePhoto = eyeImage ? new Blob([readFileSync(eyeImage)], { type: "image/jpeg" }) : undefined;
 
 // A straight road heading east from Bengaluru city centre: 1° of longitude here is about 108.5 km.
 const start = { lat: 12.9716, lng: 77.5946 };
@@ -92,7 +99,7 @@ socket.on("signal:status", (m: SignalStatusMessage) => {
 });
 
 socket.on("connect", async () => {
-  console.log(`connected to ${url}, trip ${tripId}, ${speedMps} m/s${camera ? ", camera on" : ""}`);
+  console.log(`connected to ${url}, trip ${tripId}, ${speedMps} m/s${camera ? ", camera on" : ""}${eyeImage ? `, eye photo ${basename(eyeImage)}` : ""}`);
   const ack = await send("trip_started", {
     start,
     hospital: { id: "fake-hospital", name: "Fake Hospital", location: pointAt(lengthM) },
@@ -119,7 +126,21 @@ socket.on("connect", async () => {
       payload: { ...p, accuracy: 8, speed: stalled ? 0 : speedMps, heading: 90, distanceAlongM: along, offRouteM: 0, lowConfidence: false },
     });
 
-    if (camera) {
+    if (eyePhoto) {
+      for (const s of signals) {
+        if (!passed.has(s.id) && along >= s.distanceAlongM) {
+          passed.add(s.id);
+          const form = new FormData();
+          form.set("junction", s.id);
+          form.set("image", eyePhoto, basename(eyeImage!));
+          const res = await fetch(`${url}/api/camera/check?tripId=${tripId}`, { method: "POST", body: form });
+          const out = (await res.json().catch(() => ({}))) as { ambulance?: boolean; eye?: { label: string; confidence: number }; error?: string };
+          console.log(
+            `${stamp()}  eye at ${s.name}: ${res.ok ? `${out.ambulance ? "ambulance" : "no ambulance"} (${out.eye?.label}, ${Math.round((out.eye?.confidence ?? 0) * 100)}%)` : `failed: ${out.error ?? res.status}`}`,
+          );
+        }
+      }
+    } else if (camera) {
       for (const s of signals) {
         if (!passed.has(s.id) && along >= s.distanceAlongM) {
           passed.add(s.id);

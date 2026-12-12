@@ -8,6 +8,8 @@ export const config = {
   clientOrigin: process.env.CLIENT_ORIGIN ?? "http://localhost:5173",
   /** If set, camera reports must send it in the x-camera-key header. */
   cameraKey: process.env.CAMERA_KEY ?? "",
+  /** Dr Darwin Eye, which checks camera frames for a real ambulance. */
+  eyeUrl: (process.env.EYE_URL ?? "http://localhost:8000").replace(/\/+$/, ""),
 
   // ---------- driver accounts ----------
   dbPath: process.env.DB_PATH ?? "data/alive.db",

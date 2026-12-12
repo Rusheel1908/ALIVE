@@ -5,12 +5,13 @@ import cors from "cors";
 import { Server } from "socket.io";
 import { AuthError, AuthService } from "./auth.js";
 import { authRoutes } from "./authRoutes.js";
+import { cameraRoutes } from "./camera.js";
 import { config } from "./config.js";
 import { Coordinator, type Log } from "./coordinator.js";
 import { Dedupe, handleEvent } from "./events.js";
 
 /** Builds the HTTP and Socket.IO server without starting it (tests start it on a free port). */
-export function createAliveServer(deps: { db: DatabaseSync; log: Log; auth?: AuthService; adminKey?: string }) {
+export function createAliveServer(deps: { db: DatabaseSync; log: Log; auth?: AuthService; adminKey?: string; eyeUrl?: string }) {
   const { db, log } = deps;
   const auth = deps.auth ?? new AuthService(db, config, Date.now, log);
 
@@ -36,21 +37,7 @@ export function createAliveServer(deps: { db: DatabaseSync; log: Log; auth?: Aut
     res.json(coordinator.trips());
   });
 
-  /** The camera at a signal (Dr Darwin Eye) reports that an ambulance went through. */
-  app.post("/api/camera/passage", (req, res) => {
-    if (config.cameraKey && req.get("x-camera-key") !== config.cameraKey) {
-      res.status(401).json({ ok: false, error: "bad camera key" });
-      return;
-    }
-    const { signalId, tripId } = req.body ?? {};
-    if (typeof signalId !== "string" || !signalId) {
-      res.status(400).json({ ok: false, error: "signalId required" });
-      return;
-    }
-    const matched = coordinator.cameraPassage(signalId, Date.now(), typeof tripId === "string" ? tripId : undefined);
-    log(`camera at ${signalId}: ambulance passage ${matched ? "confirmed" : "reported, but no live trip expects it"}`);
-    res.json({ ok: true, matched });
-  });
+  app.use(cameraRoutes({ coordinator, log, eyeUrl: deps.eyeUrl ?? config.eyeUrl, cameraKey: config.cameraKey }));
 
   // Driver connections: the app sends { token, driverId } from its login session.
   // Only approved drivers with a live session may connect.

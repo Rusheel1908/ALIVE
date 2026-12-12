@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type { DatabaseSync } from "node:sqlite";
 import { config } from "./config.js";
 import { isRegisteredHospital } from "./hospitals.js";
+import type { Log } from "./liveLog.js";
 import type { SmsSender } from "./sms.js";
 
 const scryptAsync = promisify(scrypt) as (pin: string, salt: string, keylen: number) => Promise<Buffer>;
@@ -91,7 +92,7 @@ export class AuthService {
     private db: DatabaseSync,
     private opts: AuthOptions = config,
     private now: () => number = Date.now,
-    private log: (line: string) => void = () => {},
+    private log: Log = () => {},
     private sms: SmsSender | null = null,
   ) {}
 
@@ -122,20 +123,20 @@ export class AuthService {
     if (this.sms) {
       try {
         await this.sms.sendOtp(mobile, code, Math.max(1, Math.round(this.opts.otpTtlS / 60)));
-        this.log(`OTP for ${masked} (${purpose}) sent by SMS (${this.sms.name})`);
+        this.log(`OTP for ${masked} (${purpose}) sent by SMS (${this.sms.name})`, "auth");
       } catch (e) {
         // The driver never got this code: drop it, so it neither works nor counts towards the limits.
         this.db.prepare("DELETE FROM otps WHERE request_id = ?").run(requestId);
-        this.log(`OTP SMS to ${masked} failed (${this.sms.name}): ${(e as Error).message}`);
+        this.log(`OTP SMS to ${masked} failed (${this.sms.name}): ${(e as Error).message}`, "auth");
         throw new AuthError("sms_failed");
       }
     } else if (!this.opts.otpDevCodes) {
       this.db.prepare("DELETE FROM otps WHERE request_id = ?").run(requestId);
-      this.log(`OTP for ${masked} not sent: no SMS gateway (SMS_PROVIDER) and OTP_DEV_CODES is off`);
+      this.log(`OTP for ${masked} not sent: no SMS gateway (SMS_PROVIDER) and OTP_DEV_CODES is off`, "auth");
       throw new AuthError("sms_failed");
     }
     if (this.opts.otpDevCodes) {
-      this.log(`OTP for ${masked} (${purpose}): ${code}  [development code]`);
+      this.log(`OTP for ${masked} (${purpose}): ${code}  [development code]`, "auth");
       return { requestId, expiresAt, devCode: code };
     }
     return { requestId, expiresAt };
@@ -179,7 +180,7 @@ export class AuthService {
       if (msg.includes("drivers.mobile")) throw new AuthError("duplicate_mobile");
       throw e;
     }
-    this.log(`driver ${driverId} (${employeeId}) registered, waiting for approval`);
+    this.log(`driver ${driverId} (${employeeId}) registered, waiting for approval`, "auth", { driverId });
     return this.toDriver(this.row(driverId)!);
   }
 
@@ -204,7 +205,7 @@ export class AuthService {
     if (!this.row(driverId)) throw new AuthError("not_found");
     this.db.prepare("UPDATE drivers SET approval = ?, approved_at = ? WHERE driver_id = ?").run(approval, approval === "approved" ? this.now() : null, driverId);
     if (approval === "rejected") this.db.prepare("DELETE FROM sessions WHERE driver_id = ?").run(driverId);
-    this.log(`driver ${driverId} ${approval}`);
+    this.log(`driver ${driverId} ${approval}`, "auth", { driverId });
     return this.toDriver(this.row(driverId)!);
   }
 

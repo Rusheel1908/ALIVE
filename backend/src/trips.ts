@@ -12,7 +12,8 @@ import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { config } from "./config.js";
 import type { GpsPayload } from "./contract.js";
-import type { Log, Run, RunStore } from "./coordinator.js";
+import type { Run, RunStore } from "./coordinator.js";
+import type { Log } from "./liveLog.js";
 import { calculateTimeSaved, haversine, type SignalSaving, type SignalTiming, type TracePoint } from "./timeSaved.js";
 
 export type TripStatus = "live" | "completed" | "cancelled" | "abandoned";
@@ -84,10 +85,10 @@ export function loadSignalTimings(path: string, log: Log): Record<string, Signal
     for (const [id, t] of Object.entries(raw)) {
       if (Number(t?.cycleS) > 0 && Number(t?.redS) >= 0) out[id] = { cycleS: Number(t.cycleS), redS: Number(t.redS) };
     }
-    log(`signal timings: ${Object.keys(out).length} junction(s) from ${path}`);
+    log(`signal timings: ${Object.keys(out).length} junction(s) from ${path}`, "system");
     return out;
   } catch (e) {
-    log(`signal timings: could not read ${path} (${(e as Error).message}); using the city default for every junction`);
+    log(`signal timings: could not read ${path} (${(e as Error).message}); using the city default for every junction`, "system");
     return {};
   }
 }
@@ -158,7 +159,7 @@ export class TripService implements RunStore {
       .prepare("UPDATE trips SET status = ?, ended_at = ?, run_json = ?, stats_json = ?, updated_at = ? WHERE trip_id = ?")
       .run(status, now, JSON.stringify(run), JSON.stringify(stats), now, run.tripId);
     const saved = stats.calculatedSavedS === null ? "not enough GPS to calculate time saved" : `calculated time saved ${stats.calculatedSavedS} s`;
-    this.log(`trip ${run.tripId} recorded as ${status}: ${stats.durationS} s, ${stats.distanceM} m, ${saved}`);
+    this.log(`trip ${run.tripId} recorded as ${status}: ${stats.durationS} s, ${stats.distanceM} m, ${saved}`, "trip", { tripId: run.tripId });
   }
 
   // ---------- restart ----------

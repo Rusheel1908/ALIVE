@@ -22,7 +22,7 @@ const STATUS: Record<AuthErrorCode, number> = {
 
 const bearer = (req: Request) => req.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
 
-const sameText = (a: string, b: string) => {
+export const sameText = (a: string, b: string) => {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
@@ -47,6 +47,16 @@ const handle =
  * /api/admin/... for the hospital admin, with the x-admin-key header
  * /api/hospitals the hospitals a driver can register with
  */
+/** Lets a request through only with the right x-admin-key header (and never when no key is set). */
+export const adminOnly = (adminKey: string) => (req: Request, res: Response, next: NextFunction) => {
+  const key = req.get("x-admin-key") ?? "";
+  if (!adminKey || !sameText(key, adminKey)) {
+    res.status(adminKey ? 401 : 403).json({ error: adminKey ? "unauthorized" : "admin routes are off (set ADMIN_KEY)" });
+    return;
+  }
+  next();
+};
+
 export function authRoutes(auth: AuthService, adminKey: string): Router {
   const r = Router();
   const me = (req: Request) => auth.session(bearer(req));
@@ -78,14 +88,7 @@ export function authRoutes(auth: AuthService, adminKey: string): Router {
   r.post("/api/auth/me/mobile", handle((req) => ({ driver: auth.changeMobile(me(req).session.driverId, req.body?.newMobile, req.body?.otpRequestId) })));
 
   // ---------- hospital admin ----------
-  const admin = (req: Request, res: Response, next: NextFunction) => {
-    const key = req.get("x-admin-key") ?? "";
-    if (!adminKey || !sameText(key, adminKey)) {
-      res.status(adminKey ? 401 : 403).json({ error: adminKey ? "unauthorized" : "admin routes are off (set ADMIN_KEY)" });
-      return;
-    }
-    next();
-  };
+  const admin = adminOnly(adminKey);
   r.get("/api/admin/drivers", admin, handle((req) => auth.listDrivers(req.query.approval)));
   r.post("/api/admin/drivers/:driverId/approve", admin, handle((req) => ({ driver: auth.setApproval(String(req.params.driverId), "approved") })));
   r.post("/api/admin/drivers/:driverId/reject", admin, handle((req) => ({ driver: auth.setApproval(String(req.params.driverId), "rejected") })));

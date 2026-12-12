@@ -89,9 +89,14 @@ const send = (type: AliveEventType, payload: Record<string, unknown>) =>
     ),
   );
 
+let everConnected = false;
 socket.on("connect_error", (e) => {
+  if (everConnected) return; // network switched off: socket.io keeps retrying, like the app
   console.error(`cannot reach ${url}: ${e.message}`);
   process.exit(1);
+});
+socket.on("disconnect", (reason) => {
+  if (reason !== "io client disconnect") console.log(`${stamp()}  lost the server (${reason}), retrying`);
 });
 
 socket.on("signal:status", (m: SignalStatusMessage) => {
@@ -99,6 +104,11 @@ socket.on("signal:status", (m: SignalStatusMessage) => {
 });
 
 socket.on("connect", async () => {
+  if (everConnected) {
+    console.log(`${stamp()}  reconnected`);
+    return;
+  }
+  everConnected = true;
   console.log(`connected to ${url}, trip ${tripId}, ${speedMps} m/s${camera ? ", camera on" : ""}${eyeImage ? `, eye photo ${basename(eyeImage)}` : ""}`);
   const ack = await send("trip_started", {
     start,
@@ -117,7 +127,8 @@ socket.on("connect", async () => {
     if (stalled) stalledFor += stepS;
     else along = Math.min(lengthM, along + speedMps * stepS);
     const p = pointAt(along);
-    socket.emit("alive:event", {
+    // Like the app, GPS is only sent while connected (only the newest position matters).
+    if (socket.connected) socket.emit("alive:event", {
       eventId: randomBytes(8).toString("hex"),
       type: "gps",
       driverId,

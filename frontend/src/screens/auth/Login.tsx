@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { errorKey, useT } from '../../i18n'
 import { isValidPin } from '../../services/auth'
 import { signIn } from '../../state/auth'
@@ -12,6 +12,7 @@ export function Login() {
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const pinRef = useRef<HTMLInputElement>(null)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -22,8 +23,10 @@ export function Login() {
       const driver = await signIn(employeeId, pin)
       nav.reset(driver.approval === 'approved' ? { name: 'dashboard' } : { name: 'pending', driverId: driver.driverId })
     } catch (err) {
+      // Same message for an unknown ID and a wrong PIN; keep the ID so only the PIN needs retyping.
       setError(t(errorKey(err)))
       setPin('')
+      pinRef.current?.focus()
     } finally {
       setBusy(false)
     }
@@ -43,7 +46,7 @@ export function Login() {
           <TextInput value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} autoComplete="username" autoCapitalize="characters" />
         </Field>
         <Field label={t('pin')} error={error}>
-          <PinInput value={pin} onChange={setPin} autoComplete="current-password" />
+          <PinInput ref={pinRef} value={pin} onChange={setPin} autoComplete="current-password" />
         </Field>
         <Button type="submit" block loading={busy}>
           {t('login_button')}

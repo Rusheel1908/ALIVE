@@ -47,6 +47,9 @@ export const config = {
   /** Wrong PINs in a row before the account is locked, and for how long. */
   loginMaxAttempts: num("LOGIN_MAX_ATTEMPTS", 5),
   loginLockS: num("LOGIN_LOCK_S", 300),
+  /** Seeds the approved demo driver DEMO001 at startup (src/demoDriver.ts). Never in production. */
+  demoDriver: process.env.DEMO_DRIVER === "true",
+  demoDriverPin: process.env.DEMO_DRIVER_PIN || "1234",
 
   /** How often junction timers are checked. */
   tickMs: num("TICK_MS", 500),

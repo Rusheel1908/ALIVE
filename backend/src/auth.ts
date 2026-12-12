@@ -85,7 +85,7 @@ export const isValidPin = (p: unknown): p is string => typeof p === "string" && 
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 const sameHex = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
-const hashPin = async (pin: string, salt: string) => (await scryptAsync(pin, salt, 32)).toString("hex");
+export const hashPin = async (pin: string, salt: string) => (await scryptAsync(pin, salt, 32)).toString("hex");
 
 export class AuthService {
   constructor(

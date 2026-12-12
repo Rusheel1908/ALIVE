@@ -1,4 +1,4 @@
-import { useEffect, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactNode, type Ref } from 'react'
 import { useT } from '../i18n'
 import { nav } from '../state/nav'
 import { IconBack } from './Icons'
@@ -97,9 +97,10 @@ export function TextInput(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input className="input" {...props} />
 }
 
-export function PinInput({ value, onChange, ...rest }: { value: string; onChange: (v: string) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'>) {
+export function PinInput({ value, onChange, ref, ...rest }: { value: string; onChange: (v: string) => void; ref?: Ref<HTMLInputElement> } & Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'>) {
   return (
     <input
+      ref={ref}
       className="input input-pin"
       type="password"
       inputMode="numeric"

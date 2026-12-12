@@ -17,8 +17,9 @@
  * trips are restored with restore() and carry on where they were. All times are wall-clock ms.
  */
 import { config } from "./config.js";
-import type { GpsPayload, SignalState, SignalStatusMessage, SignalSummary } from "./contract.js";
+import type { GpsPayload, RouteSummary, SignalState, SignalStatusMessage, SignalSummary } from "./contract.js";
 import type { Log } from "./liveLog.js";
+import { BrainClient, type Advisor, type BrainPlan } from "./brain.js";
 
 export type Junction = SignalSummary & {
   state: SignalState;
@@ -36,6 +37,9 @@ export type Junction = SignalSummary & {
   passedOnGreen?: boolean;
   /** First time the controller confirmed green for this ambulance. */
   greenConfirmedAt?: number;
+  /** When the alert was queued, and how it reaches the signal (Dr Darwin Brain's relay plan). */
+  queuedAt?: number;
+  relayVia?: "lora" | "server";
 };
 
 export type Run = {
@@ -65,6 +69,8 @@ export class Coordinator {
     private emit: Emit,
     private log: Log = () => {},
     private store?: RunStore,
+    /** Dr Darwin Brain; on by default when BRAIN_URL is set. */
+    private advisor: Advisor | null = config.brainUrl ? new BrainClient(config.brainUrl, (line) => log(line, "network")) : null,
   ) {}
 
   /** Puts back the live trips saved before a restart. */
@@ -78,7 +84,7 @@ export class Coordinator {
 
   // ---------- trip lifecycle ----------
 
-  startTrip(driverId: string, tripId: string, signals: SignalSummary[], now: number): void {
+  startTrip(driverId: string, tripId: string, signals: SignalSummary[], now: number, route?: RouteSummary | null): void {
     if (this.runs.has(tripId)) return;
     for (const r of this.runs.values()) {
       if (r.driverId === driverId) this.endTrip(r.tripId, "replaced by a new trip", now);
@@ -86,15 +92,17 @@ export class Coordinator {
     const run: Run = { tripId, driverId, junctions: [], alongM: 0, speedMps: config.defaultSpeedMps, lastGpsAt: now };
     run.junctions = this.newJunctions(signals, now);
     this.runs.set(tripId, run);
+    this.askBrain(tripId, route, signals, now);
     this.log(`trip ${tripId} started by ${driverId}: ${run.junctions.length} signal(s), alerting the first`, "trip", { tripId, driverId });
     this.save(run, now);
     this.tick(now);
   }
 
   /** New route during a trip: signals on both routes keep their state, new ones are alerted. */
-  changeRoute(tripId: string, signals: SignalSummary[], now: number): void {
+  changeRoute(tripId: string, signals: SignalSummary[], now: number, route?: RouteSummary | null): void {
     const run = this.runs.get(tripId);
     if (!run) return;
+    this.askBrain(tripId, route, signals, now);
     const old = new Map(run.junctions.map((j) => [j.id, j]));
     const fresh = this.newJunctions(signals.filter((s) => !old.has(s.id)), now);
     const freshById = new Map(fresh.map((j) => [j.id, j]));
@@ -133,6 +141,7 @@ export class Coordinator {
     const run = this.runs.get(tripId);
     if (!run) return undefined;
     this.runs.delete(tripId);
+    this.advisor?.endTrip(tripId);
     this.log(`trip ${tripId} ended (${reason}); all its signals back to normal`, "trip", { tripId });
     this.store?.end(run, reason, now);
     return run;
@@ -146,6 +155,7 @@ export class Coordinator {
     run.alongM = p.distanceAlongM;
     run.lastGpsAt = now;
     if (p.speed !== null && p.speed > 0.5) run.speedMps = p.speed;
+    this.advisor?.gps(tripId, p.distanceAlongM, p.speed, now);
     if (!p.lowConfidence) {
       for (const j of run.junctions) {
         if (j.state !== "passed" && run.alongM > j.distanceAlongM + config.passMarginM) this.set(run, j, "passed", false, "gps", now);
@@ -188,13 +198,13 @@ export class Coordinator {
         if (j.state === "passed") continue;
 
         if (j.state === "waiting" && now >= j.alertAt) {
-          this.set(run, j, "priority_requested", false, "lora", now);
+          this.set(run, j, "priority_requested", false, j.relayVia ?? "lora", now);
         }
 
         const mayGreen = (j.cooldownUntil ?? 0) <= now && (j.timedOutAt === undefined || run.lastGpsAt > j.timedOutAt);
         if (j.state === "priority_requested" && mayGreen) {
           const distM = j.distanceAlongM - along;
-          const etaS = distM / run.speedMps;
+          const etaS = this.advisor?.etaS(run.tripId, j.id, now) ?? distM / run.speedMps;
           if (distM <= config.greenLeadM || etaS <= config.greenLeadS) {
             j.confirmAt = now + config.controllerConfirmMs;
             j.holdUntil = now + 2 * Math.max(etaS, config.minHoldS) * 1000;
@@ -255,7 +265,27 @@ export class Coordinator {
         verified: false,
         source: "none",
         alertAt: now + i * config.loraHopMs,
+        queuedAt: now,
       }));
+  }
+
+  /** Ask Dr Darwin Brain for the relay plan; until it answers, the fixed hop schedule runs. */
+  private askBrain(tripId: string, route: RouteSummary | null | undefined, signals: SignalSummary[], now: number) {
+    if (!this.advisor || !route || route.geometry.length < 2) return;
+    void this.advisor.plan(tripId, route, signals, now).then((plan) => plan && this.applyRelay(tripId, plan));
+  }
+
+  /** Uses the Brain's relay plan for signals not alerted yet; the next tick sends them. */
+  applyRelay(tripId: string, plan: BrainPlan): void {
+    const run = this.runs.get(tripId);
+    if (!run) return;
+    const hops = new Map(plan.relay.hops.map((h) => [h.to, h]));
+    for (const j of run.junctions) {
+      const h = hops.get(j.id);
+      if (!h || j.state !== "waiting") continue;
+      j.alertAt = (j.queuedAt ?? j.alertAt) + h.alertAtMs;
+      j.relayVia = h.via;
+    }
   }
 
   private estimatedAlong(run: Run, now: number): number {

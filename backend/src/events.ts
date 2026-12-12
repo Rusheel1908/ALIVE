@@ -1,5 +1,5 @@
 import { config } from "./config.js";
-import { ALIVE_EVENT_TYPES, type AliveEvent, type EventAck, type GpsPayload, type SignalSummary } from "./contract.js";
+import { ALIVE_EVENT_TYPES, type AliveEvent, type EventAck, type GpsPayload, type RouteSummary, type SignalSummary } from "./contract.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { Coordinator } from "./coordinator.js";
 import type { Log } from "./liveLog.js";
@@ -79,6 +79,21 @@ function parseGps(p: Record<string, unknown>): GpsPayload | null {
   };
 }
 
+/** The route the app chose, if usable (only Dr Darwin Brain needs it). */
+export function parseRoute(raw: unknown): RouteSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.geometry)) return null;
+  const geometry = r.geometry.filter((p): p is [number, number] => Array.isArray(p) && p.length === 2 && isNum(p[0]) && isNum(p[1]));
+  if (geometry.length < 2) return null;
+  return {
+    geometry,
+    distanceM: isNum(r.distanceM) ? r.distanceM : 0,
+    durationS: isNum(r.durationS) ? r.durationS : 0,
+    provider: isStr(r.provider) ? r.provider : "",
+  };
+}
+
 /**
  * Applies one event from a connected driver. Events that can never apply are answered
  * ok with `ignored`, because `ok: false` makes the app retry them forever.
@@ -117,14 +132,15 @@ export function handleEvent(
     case "hospital_changed": {
       const signals = parseSignals(payload.signals);
       if (!signals) return { ok: true, ignored: "bad signals" };
+      const route = parseRoute(payload.route);
       if (evt.type === "trip_started") {
         // A trip the server already has (live or finished) is never started again.
         if (trips?.known(trip) || coordinator.has(trip)) return { ok: true, ignored: "trip already known" };
         trips?.begin({ tripId: trip, driverId: evt.driverId, startedAt: happenedAt, start: payload.start, hospital: payload.hospital, route: payload.route });
-        coordinator.startTrip(evt.driverId, trip, signals, now);
+        coordinator.startTrip(evt.driverId, trip, signals, now, route);
       } else {
         trips?.setRoute(trip, payload.hospital, payload.route);
-        coordinator.changeRoute(trip, signals, now);
+        coordinator.changeRoute(trip, signals, now, route);
       }
       break;
     }

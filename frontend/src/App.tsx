@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { loadHospitals } from './data/hospitals'
 import { load, save } from './lib/storage'
 import { authStore, restoreSession, useAuth } from './state/auth'
 import { nav, useRoute } from './state/nav'
@@ -32,6 +33,7 @@ export default function App() {
 
   useEffect(() => {
     initTripRuntime()
+    void loadHospitals()
     const started = Date.now()
     void restoreSession().then(() => {
       const { status, driver } = authStore.get()

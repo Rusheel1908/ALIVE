@@ -1,10 +1,13 @@
+import { config } from '../config'
+import { createStore, useStore } from '../lib/store'
 import type { RegisteredHospital } from '../types'
 
 /**
- * Hospitals a driver can register with. In production this list comes from the back end;
- * until then it is kept here. Names only: destination hospitals for trips come from live map data.
+ * Hospitals a driver can register with. The list comes from the back end (GET /api/hospitals);
+ * this copy is used until it arrives or when the server cannot be reached.
+ * Names only: destination hospitals for trips come from live map data.
  */
-export const registeredHospitals: RegisteredHospital[] = [
+const builtIn: RegisteredHospital[] = [
   { id: 'st-johns', name: "St. John's Medical College Hospital", area: 'Koramangala' },
   { id: 'victoria', name: 'Victoria Hospital', area: 'Fort, KR Market' },
   { id: 'bowring', name: 'Bowring and Lady Curzon Hospital', area: 'Shivajinagar' },
@@ -23,4 +26,24 @@ export const registeredHospitals: RegisteredHospital[] = [
   { id: 'esi-rajajinagar', name: 'ESIC Model Hospital, Rajajinagar', area: 'Rajajinagar' },
 ]
 
-export const hospitalName = (id: string) => registeredHospitals.find((h) => h.id === id)?.name ?? id
+const hospitalsStore = createStore<RegisteredHospital[]>(builtIn)
+export const useHospitals = () => useStore(hospitalsStore)
+
+let loading: Promise<void> | null = null
+
+/** Fetches the server's list once; on failure the built-in list stays and a later call tries again. */
+export function loadHospitals(): Promise<void> {
+  loading ??= fetch(`${config.backendUrl}/api/hospitals`)
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then((list: unknown) => {
+      if (Array.isArray(list) && list.length && list.every((h) => h && typeof h.id === 'string' && typeof h.name === 'string')) {
+        hospitalsStore.set(list as RegisteredHospital[])
+      }
+    })
+    .catch(() => {
+      loading = null
+    })
+  return loading
+}
+
+export const hospitalName = (id: string) => hospitalsStore.get().find((h) => h.id === id)?.name ?? id

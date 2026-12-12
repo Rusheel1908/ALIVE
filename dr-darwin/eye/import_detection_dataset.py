@@ -46,7 +46,7 @@ def main() -> None:
         for row in csv.DictReader(f):
             groups[row["image_filename"]] = row["leakage_group"] or Path(row["image_filename"]).stem
 
-    detector = YOLO("yolo26n.pt")
+    detector = YOLO(str(HERE / "models" / "yolo26n.pt"))
     counts = {}
     for split in ("train", "val", "test"):
         dest_root = HERE / "data" / ("holdout" if split == "test" else "raw")

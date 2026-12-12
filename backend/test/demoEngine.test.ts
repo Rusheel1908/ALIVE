@@ -10,7 +10,8 @@ import { createAliveServer } from "../src/server.js";
 const PATH = "data/demo-route.json";
 const route = loadDemoRoute(PATH);
 const near = (a: number, b: number, tol = 0.5) => Math.abs(a - b) <= tol;
-const signalEvents = (events: DemoEvent[], id: string) => events.filter((e) => e.signalId === id).map((e) => e.state);
+/** The states a signal goes through (events that do not change its state are left out). */
+const signalEvents = (events: DemoEvent[], id: string) => events.filter((e) => e.signalId === id && e.state).map((e) => e.state);
 
 test("without ALIVE: 20 min, red wait at every signal", () => {
   const p = planScenario(route, "without-alive");
@@ -41,33 +42,58 @@ test("with ALIVE: 6.5 min shown in 30 s, every signal green before the ambulance
   }
 });
 
-test("Signal 03 failure: S03 never confirms, the ambulance stops there; the others are green", () => {
+test("Signal 03 failure: S03 goes quiet, is confirmed out and replanned around before its green is due; the others are green", () => {
   const p = planScenario(route, "signal-failure");
-  assert.deepEqual(signalEvents(p.events, "S03"), ["requested", "fault", "passed"]);
+  assert.deepEqual(signalEvents(p.events, "S03"), ["suspected", "out", "out", "passed", "checking", "restored"]);
   for (const id of ["S01", "S02", "S04", "S05"]) assert.deepEqual(signalEvents(p.events, id), ["requested", "green", "restored"]);
   const waits = p.legs.filter((l) => l.kind === "wait");
   assert.deepEqual(waits.map((l) => l.kind === "wait" && l.signalId), ["S03"]);
   assert.ok(near(p.durationS, route.timings.withAlive.journeyS + p.settings.failureWaitS));
-  // The fault is raised before the ambulance gets there, so the driver is warned in time.
-  const fault = p.events.find((e) => e.state === "fault")!;
-  assert.ok(fault.atS < waits[0].startS);
+  // Confirmed out, and the Brain told, before the ambulance gets there: nothing is asked of S03.
+  const out = p.events.find((e) => e.kind === "brain")!;
+  assert.deepEqual(out.plan, ["S01", "S02", "S04", "S05"]);
+  assert.ok(out.atS < waits[0].startS);
+  assert.ok(!p.events.some((e) => e.signalId === "S03" && (e.state === "requested" || e.state === "green")));
+  // Back in the plan only after the ambulance has crossed it.
+  const back = p.events.filter((e) => e.kind === "brain").at(-1)!;
+  assert.deepEqual(back.plan, ["S01", "S02", "S03", "S04", "S05"]);
+  assert.ok(back.atS > waits[0].endS);
 
   const other = planScenario(route, "signal-failure", { failedSignalId: "S05", failureWaitS: 30 });
-  assert.deepEqual(signalEvents(other.events, "S05"), ["requested", "fault", "passed"]);
+  assert.ok(signalEvents(other.events, "S05").includes("out"));
+  // S05 is back and passes its checks while the ambulance waits at it: it goes back only after.
+  const wait05 = other.legs.find((l) => l.kind === "wait")!;
+  assert.ok(other.events.some((e) => e.signalId === "S05" && /about to reach it/.test(e.text)));
+  const back05 = other.events.find((e) => e.signalId === "S05" && e.state === "restored" && e.kind === "network")!;
+  assert.ok(back05.atS >= wait05.endS + other.settings.restoreAfterS);
   assert.deepEqual(signalEvents(other.events, "S03"), ["requested", "green", "restored"]);
 });
 
-test("driver loses internet: signals carry on over LoRa with the estimated position, then the link comes back", () => {
+test("Signal 03 failure confirmed too late: its green is asked, never confirmed, and a fault is raised", () => {
+  // S03's green is asked at 200 s; failing at 195 s, its first report reaches the server after that.
+  const p = planScenario(route, "signal-failure", { failAtS: 195 });
+  const s03 = signalEvents(p.events, "S03");
+  assert.equal(s03[0], "requested");
+  assert.ok(s03.indexOf("fault") > 0 && s03.includes("out") && s03.includes("passed"));
+  const fault = p.events.find((e) => e.state === "fault")!;
+  assert.ok(fault.atS < p.legs.find((l) => l.kind === "wait")!.startS);
+});
+
+test("driver loses internet: signals carry on over LoRa from the estimate, then GPS comes back and arrival times are recalculated", () => {
   const p = planScenario(route, "internet-loss");
-  assert.ok(near(p.durationS, route.timings.withAlive.journeyS));
+  assert.ok(p.durationS > route.timings.withAlive.journeyS, "slower than the estimate while offline");
   const link = p.events.filter((e) => e.kind === "link");
   assert.deepEqual(link.map((e) => e.online), [false, true]);
   const offline = frameAt(p, (link[0].atS + link[1].atS) / 2);
   assert.deepEqual([offline.online, offline.position], [false, "estimated"]);
-  assert.deepEqual([frameAt(p, link[1].atS + 1).online, frameAt(p, link[1].atS + 1).position], [true, "gps"]);
+  assert.ok(offline.estimate && offline.estimate.distanceAlongM > offline.distanceAlongM, "the estimate runs ahead");
+  assert.ok(offline.confidence < 1 && offline.positionAgeS > 0);
+  const back = frameAt(p, link[1].atS + 1);
+  assert.deepEqual([back.online, back.position, back.confidence, back.estimate], [true, "gps", 1, null]);
   assert.ok(p.events.some((e) => e.via === "lora"), "at least one green requested over LoRa");
   assert.ok(p.events.some((e) => e.via === "server"));
-  for (const s of route.signals) assert.deepEqual(signalEvents(p.events, s.id), ["requested", "green", "restored"]);
+  for (const id of ["S01", "S02", "S03", "S05"]) assert.deepEqual(signalEvents(p.events, id), ["requested", "green", "restored"]);
+  assert.deepEqual(signalEvents(p.events, "S04"), ["withheld", "requested", "green", "restored"]);
 });
 
 test("frames follow the route geometry from start to destination", () => {
@@ -136,7 +162,7 @@ test("server: scenario list is public; the control room runs a scenario and rece
 
   const list = (await (await fetch(`${base}/api/demo/scenarios`)).json()) as { id: string; storyS: number; presentationS: number }[];
   assert.deepEqual(list.map((s) => s.id), ["without-alive", "with-alive", "signal-failure", "internet-loss"]);
-  assert.deepEqual(list.map((s) => s.storyS), [1200, 390, 510, 390]);
+  assert.deepEqual(list.map((s) => s.storyS), [1200, 390, 510, 416]);
   assert.equal(list[1].presentationS, 30);
 
   await new Promise((r) => room.once("connect", r));

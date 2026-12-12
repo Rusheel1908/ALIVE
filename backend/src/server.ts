@@ -7,6 +7,7 @@ import { AuthError, AuthService } from "./auth.js";
 import { adminOnly, authRoutes, sameText } from "./authRoutes.js";
 import { cameraRoutes } from "./camera.js";
 import { config } from "./config.js";
+import { BrainClient } from "./brain.js";
 import { Coordinator } from "./coordinator.js";
 import { DemoEngine, isScenarioId, type DemoSettings } from "./demoEngine.js";
 import { loadDemoRoute, type DemoRoute } from "./demoRoute.js";
@@ -23,6 +24,8 @@ export function createAliveServer(deps: {
   adminKey?: string;
   eyeUrl?: string;
   demoRoutePath?: string;
+  /** Dr Darwin Brain for the demo's replans (default: BRAIN_URL; empty means not told). */
+  brainUrl?: string;
   trips?: TripService;
   sms?: SmsSender | null;
 }) {
@@ -107,10 +110,28 @@ export function createAliveServer(deps: {
 
   // The demo engine plays scenarios over the demo route, separately from live trips. It is run
   // from the control room (below) and reports to it; the scenario list is public and read-only.
+  // When the demo signal network replans (Signal 03 failure), the real Dr Darwin Brain, if
+  // configured, is sent the new signal list too; the demo itself never waits for it.
+  const demoBrainUrl = deps.brainUrl ?? config.brainUrl;
+  const demoBrain = demoBrainUrl ? new BrainClient(demoBrainUrl, (line) => log(line, "network")) : null;
+  // One replan at a time, in order, so the Brain always ends up with the latest plan.
+  let demoBrainQueue: Promise<unknown> = Promise.resolve();
   let demoEngine: DemoEngine | null = null;
   const getDemoEngine = () => {
     const route = getDemoRoute();
-    if (route) demoEngine ??= new DemoEngine(route, (event, payload) => control.emit(event, payload), { log: (text) => log(text, "system") });
+    if (route)
+      demoEngine ??= new DemoEngine(route, (event, payload) => control.emit(event, payload), {
+        log: (text) => log(text, "system"),
+        onEvent: (e, plan) => {
+          if (e.kind === "network" || e.kind === "brain" || e.kind === "position") log(`demo: ${e.text}`, e.kind === "position" ? "network" : "signal", e.signalId ? { signalId: e.signalId } : undefined);
+          if (e.kind !== "brain" || !demoBrain || !e.plan) return;
+          const inPlan = plan.route.signals.filter((s) => e.plan!.includes(s.id));
+          const r = plan.route.route;
+          const signals = inPlan.map((s) => ({ id: s.id, name: s.name, location: { lat: s.lat, lng: s.lng }, distanceAlongM: s.distanceAlongM }));
+          const routeSummary = { geometry: r.geometry, distanceM: r.distanceM, durationS: r.durationS, provider: r.source };
+          demoBrainQueue = demoBrainQueue.then(() => demoBrain.plan(`demo-${plan.scenario}`, routeSummary, signals, Date.now()));
+        },
+      });
     return demoEngine;
   };
   app.get("/api/demo/scenarios", (_req, res) => {
@@ -213,7 +234,7 @@ export function createAliveServer(deps: {
       if (typeof ack === "function") ack({ online: linkOnline });
     });
 
-    // Demo engine: start { scenario, settings? }, pause, resume, stop. Each acks with the status.
+    // Demo engine: start { scenario, settings? }, pause, resume, reset, stop, speed <number>. Each acks with the status.
     const demoStatus = getDemoEngine()?.status();
     if (demoStatus) socket.emit("demo:status", demoStatus);
     socket.on("demo:start", (raw: unknown, ack?: unknown) => {
@@ -224,12 +245,20 @@ export function createAliveServer(deps: {
       if (!isScenarioId(req.scenario)) return reply({ error: "unknown_scenario" });
       reply({ status: engine.start(req.scenario, demoOverrides(req.settings)) });
     });
-    for (const cmd of ["pause", "resume", "stop"] as const) {
+    for (const cmd of ["pause", "resume", "reset", "stop"] as const) {
       socket.on(`demo:${cmd}`, (ack?: unknown) => {
         const status = getDemoEngine()?.[cmd]() ?? null;
         if (typeof ack === "function") ack({ status });
       });
     }
+    socket.on("demo:speed", (speed: unknown, ack?: unknown) => {
+      const ok = typeof speed === "number" && Number.isFinite(speed) && speed > 0 && speed <= 10_000;
+      const status = ok ? (getDemoEngine()?.setSpeed(speed) ?? null) : (getDemoEngine()?.status() ?? null);
+      if (typeof ack === "function") ack(ok ? { status } : { error: "bad_speed", status });
+    });
+    // A control room that opens mid-demo sees where it is straight away.
+    const demoFrame = getDemoEngine()?.frame();
+    if (demoFrame) socket.emit("demo:frame", demoFrame);
   });
 
   liveLog.subscribe((entry) => control.emit("log", entry));
@@ -245,16 +274,48 @@ export function createAliveServer(deps: {
   return { app, httpServer, io, coordinator, auth, trips, liveLog, setNetwork };
 }
 
-/** Only known numeric settings (positive, finite) and a signal id are taken from the control room. */
-function demoOverrides(raw: unknown): Partial<DemoSettings> {
+/**
+ * Only known settings are taken from the control room: numbers that are finite and not negative
+ * (speed and the heartbeat above 0, confidences 0 to 1; recoverAtS may be negative: never back),
+ * a signal id and the self-test result.
+ */
+export function demoOverrides(raw: unknown): Partial<DemoSettings> {
   if (!raw || typeof raw !== "object") return {};
+  const r = raw as Record<string, unknown>;
   const out: Partial<DemoSettings> = {};
-  const numeric = ["speed", "requestLeadS", "greenLeadS", "restoreAfterS", "confirmTimeoutS", "failureWaitS", "offlineFromM", "offlineToM"] as const;
+  const numeric = [
+    "speed",
+    "requestLeadS",
+    "greenLeadS",
+    "restoreAfterS",
+    "failAtS",
+    "recoverAtS",
+    "confirmTimeoutS",
+    "failureWaitS",
+    "offlineFromM",
+    "offlineToM",
+    "offlineSpeedFactor",
+    "gpsFreshS",
+    "confidenceZeroS",
+    "minConfidence",
+    "heartbeatS",
+    "missedBeats",
+    "reportsToConfirm",
+    "suspectTimeoutS",
+    "checkBeats",
+    "loraRangeM",
+    "loraHopS",
+  ] as const;
+  const positive = new Set<string>(["speed", "heartbeatS", "offlineSpeedFactor"]);
   for (const k of numeric) {
-    const v = (raw as Record<string, unknown>)[k];
-    if (typeof v === "number" && Number.isFinite(v) && v >= 0 && (k !== "speed" || v > 0)) out[k] = v;
+    const v = r[k];
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    if (k !== "recoverAtS" && v < 0) continue;
+    if (positive.has(k) && v <= 0) continue;
+    if (k === "minConfidence" && v > 1) continue;
+    out[k] = v;
   }
-  const id = (raw as Record<string, unknown>).failedSignalId;
-  if (typeof id === "string" && /^S\d{2}$/.test(id)) out.failedSignalId = id;
+  if (typeof r.failedSignalId === "string" && /^S\d{2}$/.test(r.failedSignalId)) out.failedSignalId = r.failedSignalId;
+  if (typeof r.selfTestOk === "boolean") out.selfTestOk = r.selfTestOk;
   return out;
 }

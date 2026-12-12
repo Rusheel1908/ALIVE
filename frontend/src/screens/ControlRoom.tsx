@@ -1,7 +1,8 @@
 /**
  * Control room for the demo (open the app with ?control). Needs the server's admin key.
  * Shows the server's live log and the live trips, and has the network switch that cuts the
- * phones off from the server to show the signals carrying on over LoRa.
+ * phones off from the server to show the signals carrying on over LoRa. It also runs the
+ * simulated demo scenarios (DemoPanel).
  * For the people running the demo, so it is in English only.
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -10,6 +11,7 @@ import { config } from '../config'
 import { useResolvedTheme } from '../state/settings'
 import { AliveMark } from '../components/Icons'
 import { Button, Card, Chip, Field, TextInput, Toggle, type Tone } from '../components/ui'
+import { DemoPanel, type DemoEvent, type DemoFrame, type DemoRoute, type DemoScenario, type DemoStatus } from './DemoPanel'
 
 type LogKind = 'system' | 'auth' | 'driver' | 'trip' | 'signal' | 'camera' | 'network'
 type LogEntry = { id: number; at: number; kind: LogKind; text: string; tripId?: string; signalId?: string; driverId?: string }
@@ -25,6 +27,7 @@ type LiveTrip = {
 
 const KEY_STORE = 'alive.controlKey'
 const KEEP = 500
+const DEMO_KEEP = 200
 
 const kindTone: Record<LogKind, Tone> = { system: 'neutral', auth: 'neutral', driver: 'info', trip: 'ok', signal: 'warn', camera: 'verified', network: 'danger' }
 const stateLabel: Record<SignalState, string> = {
@@ -57,6 +60,23 @@ export function ControlRoom() {
   const [busy, setBusy] = useState(false)
   const [filter, setFilter] = useState<LogKind | 'all'>('all')
   const socket = useRef<Socket | null>(null)
+  const [scenarios, setScenarios] = useState<DemoScenario[]>([])
+  const [demoRoute, setDemoRoute] = useState<DemoRoute | null>(null)
+  const [demoStatus, setDemoStatus] = useState<DemoStatus | null>(null)
+  const [demoFrame, setDemoFrame] = useState<DemoFrame | null>(null)
+  const [demoEvents, setDemoEvents] = useState<DemoEvent[]>([])
+
+  // The demo route and scenario list are public and do not change while the server runs.
+  useEffect(() => {
+    if (status !== 'connected' || demoRoute) return
+    const get = <T,>(path: string) => fetch(`${config.backendUrl}${path}`).then((r) => (r.ok ? (r.json() as Promise<T>) : null))
+    void Promise.all([get<DemoScenario[]>('/api/demo/scenarios'), get<DemoRoute>('/api/demo/route')])
+      .then(([list, route]) => {
+        if (list) setScenarios(list)
+        if (route) setDemoRoute(route)
+      })
+      .catch(() => {})
+  }, [status, demoRoute])
 
   useEffect(() => {
     if (!key) return
@@ -88,6 +108,16 @@ export function ControlRoom() {
       setNow(Date.now())
     })
     s.on('network', (n: { online: boolean }) => setOnline(n.online))
+    let lastDemo: DemoStatus | null = null
+    s.on('demo:status', (st: DemoStatus | null) => {
+      // A new run (start or reset) clears the event list.
+      if (!st || !lastDemo || lastDemo.scenario !== st.scenario || st.storyS < lastDemo.storyS) setDemoEvents([])
+      lastDemo = st
+      setDemoStatus(st)
+      if (!st) setDemoFrame(null)
+    })
+    s.on('demo:frame', (f: DemoFrame) => setDemoFrame(f))
+    s.on('demo:event', (e: DemoEvent) => setDemoEvents((list) => [e, ...list].slice(0, DEMO_KEEP)))
     return () => {
       s.close()
       socket.current = null
@@ -111,6 +141,16 @@ export function ControlRoom() {
     })
   }
 
+  const sendDemo = (cmd: 'start' | 'pause' | 'resume' | 'reset' | 'stop' | 'speed', arg?: unknown) => {
+    const s = socket.current
+    if (!s?.connected) return
+    const done = (err: unknown, res?: { status?: DemoStatus | null }) => {
+      if (!err && res && 'status' in res) setDemoStatus(res.status ?? null)
+    }
+    if (cmd === 'start' || cmd === 'speed') s.timeout(5_000).emit(`demo:${cmd}`, arg, done)
+    else s.timeout(5_000).emit(`demo:${cmd}`, done)
+  }
+
   const shown = useMemo(() => (filter === 'all' ? log : log.filter((e) => e.kind === filter)), [log, filter])
 
   if (!key || status === 'refused') {
@@ -121,7 +161,7 @@ export function ControlRoom() {
             <AliveMark size={36} />
             <h1>ALIVE Control Room</h1>
           </div>
-          <p className="muted">Live log, live trips and the network switch for the demo.</p>
+          <p className="muted">Live log, live trips, the network switch and the demo scenarios.</p>
           <form onSubmit={signIn}>
             <Field label="Admin key" error={error || null}>
               <TextInput type="password" value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus autoComplete="off" />
@@ -144,6 +184,8 @@ export function ControlRoom() {
         </div>
         <Chip tone={status === 'connected' ? 'ok' : 'warn'}>{status === 'connected' ? 'Connected to server' : 'Connecting…'}</Chip>
       </header>
+
+      <DemoPanel scenarios={scenarios} route={demoRoute} status={demoStatus} frame={demoFrame} events={demoEvents} connected={status === 'connected'} send={sendDemo} />
 
       <div className="control-grid">
         <div className="control-side">

@@ -2437,6 +2437,62 @@ p {
 .demo-red-pop span {
   font-variant-numeric: tabular-nums;
 }
+/* Messages between demo signals (Demo 02): a small dot with a label, moved along the route by
+   signalPulses. Simulated; the heartbeats are illustrative. */
+.demo-msg {
+  --msg: var(--wine);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+.demo-msg[data-kind='heartbeat'] {
+  --msg: var(--champagne);
+}
+.demo-msg[data-kind='request'] {
+  --msg: var(--amber);
+}
+.demo-msg[data-kind='ack'] {
+  --msg: var(--verified);
+}
+.demo-msg[data-kind='passed'] {
+  --msg: var(--rose);
+}
+.demo-msg-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--msg);
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--msg) 35%, transparent);
+}
+.demo-msg[data-kind='heartbeat'] .demo-msg-dot {
+  width: 7px;
+  height: 7px;
+  border-width: 1.5px;
+}
+.demo-msg-label {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--msg) 70%, var(--border));
+  color: var(--heading);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: var(--shadow);
+}
+.demo-msg[data-kind='heartbeat'] .demo-msg-label {
+  color: var(--muted);
+  font-weight: 600;
+  box-shadow: none;
+}
+.lg-msg {
+  background: var(--amber);
+  box-shadow: 0 0 0 3px rgba(255, 179, 71, 0.3);
+}
 @media (max-width: 860px) {
   .presenter-grid {
     grid-template-columns: 1fr;

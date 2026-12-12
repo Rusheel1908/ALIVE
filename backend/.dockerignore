@@ -4,4 +4,5 @@ dist
 *.log
 Dockerfile
 .dockerignore
-data
+data/*
+!data/demo-route.json

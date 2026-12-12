@@ -1,7 +1,8 @@
 /**
  * The demo map in the control room: the demo route, its 5 demo signals, the ambulance, and while
  * the phone is offline a faded predicted position with its uncertainty circle and the last GPS
- * fix. A red signal the ambulance is stopped at gets a popup with its countdown (Demo 01).
+ * fix. A red signal the ambulance is stopped at gets a popup with its countdown (Demo 01), and
+ * small pulses show the messages between the signals (Demo 02, see signalPulses).
  * Everything on it is simulated.
  */
 import { useEffect, useRef } from 'react'
@@ -9,7 +10,8 @@ import { LngLatBounds, Map as MLMap, Marker, Popup, type GeoJSONSource } from 'm
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { config } from '../config'
 import { ambulanceElement } from './ambulanceMarker'
-import { clock, type DemoFrame, type DemoRoute, type DemoSignalState } from '../services/demo'
+import { useSignalPulses } from './signalPulses'
+import { clock, type DemoEvent, type DemoFrame, type DemoRoute, type DemoSignalState, type DemoStatus } from '../services/demo'
 
 export type Predicted = { lat: number; lng: number; radiusM: number }
 export type RedTimer = { signalId: string; leftS: number; totalS: number }
@@ -21,6 +23,9 @@ type Props = {
   predicted: Predicted | null
   lastGps: { lat: number; lng: number } | null
   redTimer: RedTimer | null
+  /** The demo's status and its events (newest first), for the messages between signals. */
+  status: DemoStatus | null
+  events: DemoEvent[]
 }
 
 const ROUTE = 'demo-route'
@@ -73,7 +78,7 @@ function dot(className: string, title: string) {
   return el
 }
 
-export function DemoMap({ theme, route, frame, predicted, lastGps, redTimer }: Props) {
+export function DemoMap({ theme, route, frame, predicted, lastGps, redTimer, status, events }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MLMap | null>(null)
   const markers = useRef<{ signals: Map<string, HTMLElement>; amb?: Marker; predicted?: Marker; gps?: Marker; popup?: Popup }>({ signals: new Map() })
@@ -81,6 +86,9 @@ export function DemoMap({ theme, route, frame, predicted, lastGps, redTimer }: P
   useEffect(() => {
     latest.current = { predicted }
   })
+
+  // Messages between the signals (Demo 02): simulated, heartbeats illustrative.
+  useSignalPulses({ mapRef, route, scenario: status?.scenario ?? null, state: status?.state ?? null, events, ambulanceM: frame?.distanceAlongM ?? 0 })
 
   const drawCircle = () => {
     const src = mapRef.current?.getSource(CIRCLE) as GeoJSONSource | undefined

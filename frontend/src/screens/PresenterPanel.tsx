@@ -160,7 +160,7 @@ export function PresenterPanel({ theme, connected, status, view, events, send }:
 
         <Card className="presenter-map-card">
           <div className="presenter-map">
-            {route ? <DemoMap theme={theme} route={route} frame={frame} predicted={predicted} lastGps={view.lastFix} redTimer={redTimer} /> : <div className="presenter-map-empty muted">{loadError || 'Loading the demo route…'}</div>}
+            {route ? <DemoMap theme={theme} route={route} frame={frame} predicted={predicted} lastGps={view.lastFix} redTimer={redTimer} status={status} events={events} /> : <div className="presenter-map-empty muted">{loadError || 'Loading the demo route…'}</div>}
           </div>
           <div className="presenter-progress" aria-hidden="true">
             <span style={{ width: `${progress * 100}%` }} />
@@ -178,6 +178,9 @@ export function PresenterPanel({ theme, connected, status, view, events, send }:
             <span><i className="lg lg-pred" /> Predicted (offline)</span>
             <span><i className="lg lg-gps" /> Last GPS fix</span>
             <span><i className="lg lg-circle" /> Uncertainty (illustrative)</span>
+            <span title="Heartbeat, request, ack and passed messages between the demo signals. Simulated; the heartbeats are illustrative until the back end has a signal network.">
+              <i className="lg lg-msg" /> Signal messages (illustrative)
+            </span>
           </div>
         </Card>
 

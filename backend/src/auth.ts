@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type { DatabaseSync } from "node:sqlite";
 import { config } from "./config.js";
 import { isRegisteredHospital } from "./hospitals.js";
+import type { Log } from "./liveLog.js";
 
 const scryptAsync = promisify(scrypt) as (pin: string, salt: string, keylen: number) => Promise<Buffer>;
 
@@ -89,7 +90,7 @@ export class AuthService {
     private db: DatabaseSync,
     private opts: AuthOptions = config,
     private now: () => number = Date.now,
-    private log: (line: string) => void = () => {},
+    private log: Log = () => {},
   ) {}
 
   // ---------- OTP ----------
@@ -116,7 +117,7 @@ export class AuthService {
       .prepare("INSERT INTO otps (request_id, mobile, purpose, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(requestId, mobile, purpose as string, sha256(`${requestId}:${code}`), now, expiresAt);
     if (this.opts.otpDevCodes) {
-      this.log(`OTP for ******${mobile.slice(-4)} (${purpose}): ${code}  [development: no SMS gateway]`);
+      this.log(`OTP for ******${mobile.slice(-4)} (${purpose}): ${code}  [development: no SMS gateway]`, "auth");
       return { requestId, expiresAt, devCode: code };
     }
     // A real SMS sender goes here.
@@ -161,7 +162,7 @@ export class AuthService {
       if (msg.includes("drivers.mobile")) throw new AuthError("duplicate_mobile");
       throw e;
     }
-    this.log(`driver ${driverId} (${employeeId}) registered, waiting for approval`);
+    this.log(`driver ${driverId} (${employeeId}) registered, waiting for approval`, "auth", { driverId });
     return this.toDriver(this.row(driverId)!);
   }
 
@@ -186,7 +187,7 @@ export class AuthService {
     if (!this.row(driverId)) throw new AuthError("not_found");
     this.db.prepare("UPDATE drivers SET approval = ?, approved_at = ? WHERE driver_id = ?").run(approval, approval === "approved" ? this.now() : null, driverId);
     if (approval === "rejected") this.db.prepare("DELETE FROM sessions WHERE driver_id = ?").run(driverId);
-    this.log(`driver ${driverId} ${approval}`);
+    this.log(`driver ${driverId} ${approval}`, "auth", { driverId });
     return this.toDriver(this.row(driverId)!);
   }
 

@@ -8,6 +8,7 @@ import { adminOnly, authRoutes, sameText } from "./authRoutes.js";
 import { cameraRoutes } from "./camera.js";
 import { config } from "./config.js";
 import { Coordinator } from "./coordinator.js";
+import { loadDemoRoute, type DemoRoute } from "./demoRoute.js";
 import { Dedupe, handleEvent } from "./events.js";
 import { LiveLog, type Log } from "./liveLog.js";
 import { smsSenderFromConfig, type SmsSender } from "./sms.js";
@@ -20,6 +21,7 @@ export function createAliveServer(deps: {
   auth?: AuthService;
   adminKey?: string;
   eyeUrl?: string;
+  demoRoutePath?: string;
   trips?: TripService;
   sms?: SmsSender | null;
 }) {
@@ -86,6 +88,17 @@ export function createAliveServer(deps: {
   });
 
   app.use(authRoutes(auth, adminKey));
+
+  /** The shared demo route and its 5 demo signals (read-only, no sign-in). Read once, then cached. */
+  let demoRoute: DemoRoute | null = null;
+  app.get("/api/demo/route", (_req, res) => {
+    try {
+      demoRoute ??= loadDemoRoute(deps.demoRoutePath ?? config.demoRoutePath);
+      res.json(demoRoute);
+    } catch {
+      res.status(404).json({ error: "demo_route_missing" });
+    }
+  });
 
   /** Live trips and their signal states, for debugging and the demo. */
   app.get("/api/trips", (_req, res) => {

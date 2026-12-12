@@ -9,6 +9,27 @@ export const config = {
   /** If set, camera reports must send it in the x-camera-key header. */
   cameraKey: process.env.CAMERA_KEY ?? "",
 
+  // ---------- driver accounts ----------
+  dbPath: process.env.DB_PATH ?? "data/alive.db",
+  /** Needed for the hospital admin routes (approve / reject drivers). Empty turns them off. */
+  adminKey: process.env.ADMIN_KEY ?? "",
+  /**
+   * There is no SMS gateway yet, so by default the OTP is returned in the response (as `devCode`)
+   * and printed in the server log. Set OTP_DEV_CODES=false once a real SMS sender is connected.
+   */
+  otpDevCodes: process.env.OTP_DEV_CODES !== "false",
+  /** Approve new drivers automatically after this many seconds (0 = only the admin approves). */
+  autoApproveS: num("AUTO_APPROVE_S", 0),
+  sessionHours: num("SESSION_HOURS", 12),
+  otpTtlS: num("OTP_TTL_S", 300),
+  /** Least time between two OTPs to one mobile, and most OTPs per mobile per hour. */
+  otpCooldownS: num("OTP_COOLDOWN_S", 30),
+  otpPerHour: num("OTP_PER_HOUR", 5),
+  otpMaxAttempts: num("OTP_MAX_ATTEMPTS", 5),
+  /** Wrong PINs in a row before the account is locked, and for how long. */
+  loginMaxAttempts: num("LOGIN_MAX_ATTEMPTS", 5),
+  loginLockS: num("LOGIN_LOCK_S", 300),
+
   /** How often junction timers are checked. */
   tickMs: num("TICK_MS", 500),
   /** Simulated LoRa delay for the alert to hop from one signal to the next. */

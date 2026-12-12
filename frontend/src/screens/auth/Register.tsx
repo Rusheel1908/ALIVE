@@ -1,5 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react'
-import { registeredHospitals } from '../../data/hospitals'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { loadHospitals, useHospitals } from '../../data/hospitals'
 import { errorKey, useT } from '../../i18n'
 import { AuthError, authService, isValidMobile, isValidPin } from '../../services/auth'
 import { nav } from '../../state/nav'
@@ -17,10 +17,13 @@ export function Register() {
   const [step, setStep] = useState<'form' | 'otp'>('form')
 
   const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }))
+  const allHospitals = useHospitals()
+  // Try again here in case the server could not be reached when the app opened.
+  useEffect(() => void loadHospitals(), [])
   const hospitals = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return registeredHospitals.filter((h) => !q || h.name.toLowerCase().includes(q) || h.area.toLowerCase().includes(q))
-  }, [query])
+    return allHospitals.filter((h) => !q || h.name.toLowerCase().includes(q) || h.area.toLowerCase().includes(q))
+  }, [query, allHospitals])
 
   const validate = (): boolean => {
     const e: Errors = {}

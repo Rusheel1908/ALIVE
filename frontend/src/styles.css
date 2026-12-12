@@ -2505,3 +2505,146 @@ p {
     height: 320px;
   }
 }
+
+/* ---------- server dashboard (?control) ----------
+   Signal health, failure reports and per-signal timing figures, with the live log alongside.
+   Simulated; signal health is illustrative until the back end has a signal network (R3). */
+.control-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+}
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.control-room .dashboard-title {
+  font-size: 1.2rem;
+}
+.dashboard-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.dash-note {
+  margin: 0 0 8px;
+  font-size: 0.86rem;
+}
+.dash-sub {
+  display: block;
+  font-size: 0.8rem;
+}
+.dash-table-wrap {
+  overflow-x: auto;
+}
+.dash-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.dash-table th {
+  text-align: left;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  padding: 4px 10px 6px 0;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.dash-table td {
+  padding: 7px 10px 7px 0;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.dash-table tr:last-child td {
+  border-bottom: 0;
+}
+.dash-name {
+  min-width: 120px;
+}
+.dash-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Health: green healthy, amber waiting or lagging, red fault, grey unknown. */
+.health {
+  --health: var(--grey);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.health[data-health='healthy'] {
+  --health: var(--verified);
+}
+.health[data-health='waiting'] {
+  --health: var(--amber);
+}
+.health[data-health='fault'] {
+  --health: var(--emergency);
+}
+.health-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--health);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--health) 25%, transparent);
+}
+.health[data-health='fault'] .health-dot {
+  animation: health-fault 1s ease-in-out infinite;
+}
+@keyframes health-fault {
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--health) 35%, transparent);
+  }
+}
+.dash-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 10px;
+  font-size: 0.8rem;
+}
+.dash-legend .health {
+  font-weight: 600;
+}
+.dash-report-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.dash-report-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.dash-report-list li:last-child {
+  border-bottom: 0;
+}
+/* The live log stays in view beside the dashboard while scrolling on a laptop screen. */
+.dashboard .control-log {
+  position: sticky;
+  top: 16px;
+}
+.dash-speed {
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+}
+@media (max-width: 860px) {
+  .control-grid {
+    grid-template-columns: 1fr;
+  }
+  .dashboard-pair {
+    grid-template-columns: 1fr;
+  }
+  .dashboard .control-log {
+    position: static;
+  }
+}

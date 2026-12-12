@@ -2,7 +2,9 @@
  * Control room for the demo (open the app with ?control). Needs the server's admin key.
  * Shows the server's live log and the live trips, and has the network switch that cuts the
  * phones off from the server to show the signals carrying on over LoRa.
- * The presenter panel on top runs the simulated demo scenarios (see PresenterPanel).
+ * The presenter panel on top runs the simulated demo scenarios (see PresenterPanel); the server
+ * dashboard below (see ServerDashboard) shows signal health, failure reports and per-signal timing
+ * figures for the demo, with the live log alongside.
  * For the people running the demo, so it is in English only.
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -12,7 +14,9 @@ import { useResolvedTheme } from '../state/settings'
 import { AliveMark } from '../components/Icons'
 import { Button, Card, Chip, Field, TextInput, Toggle, type Tone } from '../components/ui'
 import { PresenterPanel, type DemoCommand } from './PresenterPanel'
-import { emptyView, nextView, type DemoEvent, type DemoFrame, type DemoStatus, type DemoView } from '../services/demo'
+import { ServerDashboard } from './ServerDashboard'
+import { emptyView, fetchDemoRoute, fetchDemoScenarios, nextView, type DemoEvent, type DemoFrame, type DemoRoute, type DemoScenario, type DemoStatus, type DemoView } from '../services/demo'
+import type { ReceivedDemoEvent } from '../services/dashboard'
 
 type LogKind = 'system' | 'auth' | 'driver' | 'trip' | 'signal' | 'camera' | 'network'
 type LogEntry = { id: number; at: number; kind: LogKind; text: string; tripId?: string; signalId?: string; driverId?: string }
@@ -61,8 +65,24 @@ export function ControlRoom() {
   const [filter, setFilter] = useState<LogKind | 'all'>('all')
   const [demoStatus, setDemoStatus] = useState<DemoStatus | null>(null)
   const [demoView, setDemoView] = useState<DemoView>(emptyView)
-  const [demoEvents, setDemoEvents] = useState<DemoEvent[]>([])
+  const [demoEvents, setDemoEvents] = useState<ReceivedDemoEvent[]>([])
+  const [frameReceivedAt, setFrameReceivedAt] = useState<number | null>(null)
+  const [demoRoute, setDemoRoute] = useState<DemoRoute | null>(null)
+  const [scenarios, setScenarios] = useState<DemoScenario[]>([])
+  const [loadError, setLoadError] = useState('')
   const socket = useRef<Socket | null>(null)
+
+  // The demo route and scenarios are public and read-only; the presenter panel and the server dashboard both use them.
+  useEffect(() => {
+    if (!key) return
+    Promise.all([fetchDemoRoute(), fetchDemoScenarios()])
+      .then(([r, s]) => {
+        setDemoRoute(r)
+        setScenarios(s)
+        setLoadError('')
+      })
+      .catch(() => setLoadError('Could not load the demo route from the server.'))
+  }, [key])
 
   useEffect(() => {
     if (!key) return
@@ -99,10 +119,18 @@ export function ControlRoom() {
       if (!st) {
         setDemoView(emptyView)
         setDemoEvents([])
+        setFrameReceivedAt(null)
       }
     })
-    s.on('demo:frame', (f: DemoFrame) => setDemoView((v) => nextView(v, f)))
-    s.on('demo:event', (e: DemoEvent) => setDemoEvents((list) => (e.kind === 'start' ? [e] : [e, ...list])))
+    s.on('demo:frame', (f: DemoFrame) => {
+      setDemoView((v) => nextView(v, f))
+      setFrameReceivedAt(Date.now())
+    })
+    s.on('demo:event', (e: DemoEvent) => {
+      // Kept with the time it came in, for the failure reports.
+      const got = { ...e, receivedAt: Date.now() }
+      setDemoEvents((list) => (e.kind === 'start' ? [got] : [got, ...list]))
+    })
     return () => {
       s.close()
       socket.current = null
@@ -140,6 +168,7 @@ export function ControlRoom() {
       if (c.cmd === 'start') {
         setDemoView(emptyView)
         setDemoEvents([])
+        setFrameReceivedAt(null)
         s.timeout(5_000).emit('demo:start', { scenario: c.scenario, settings: { speed: c.speed } }, done)
       } else s.timeout(5_000).emit(`demo:${c.cmd}`, done)
     })
@@ -178,73 +207,95 @@ export function ControlRoom() {
         <Chip tone={status === 'connected' ? 'ok' : 'warn'}>{status === 'connected' ? 'Connected to server' : 'Connecting…'}</Chip>
       </header>
 
-      <PresenterPanel theme={theme} connected={status === 'connected'} status={demoStatus} view={demoView} events={demoEvents} send={sendDemo} />
+      <PresenterPanel
+        theme={theme}
+        connected={status === 'connected'}
+        route={demoRoute}
+        scenarios={scenarios}
+        loadError={loadError}
+        status={demoStatus}
+        view={demoView}
+        events={demoEvents}
+        send={sendDemo}
+      />
 
-      <div className="control-grid">
-        <div className="control-side">
-          <Card className="control-network">
-            <div className="control-row">
-              <div>
-                <h2>Network</h2>
-                <p className="muted">{online ? 'Phones can reach the server.' : 'Phones are cut off. Signals carry on over LoRa and the estimated position.'}</p>
-              </div>
-              <Toggle checked={online} onChange={switchNetwork} label="Phone to server network" disabled={busy || status !== 'connected'} />
-            </div>
-            <Chip tone={online ? 'ok' : 'danger'}>{online ? 'Network ON' : 'Network OFF'}</Chip>
-          </Card>
+      <section className="dashboard" aria-labelledby="dashboard-title">
+        <div className="control-row">
+          <h2 id="dashboard-title" className="dashboard-title">
+            Server dashboard
+          </h2>
+          <Chip tone="warn">SIMULATED · demo signals only</Chip>
+        </div>
+        <div className="control-grid">
+          <div className="control-side dashboard-main">
+            <ServerDashboard route={demoRoute} status={demoStatus} view={demoView} events={demoEvents} frameReceivedAt={frameReceivedAt} />
 
-          <Card>
-            <h2>Live trips</h2>
-            {trips.length === 0 && <p className="muted">No trip in progress.</p>}
-            {trips.map((t) => (
-              <div key={t.tripId} className="control-trip">
+            <div className="dashboard-pair">
+              <Card className="control-network">
                 <div className="control-row">
-                  <strong>{t.tripId}</strong>
-                  <span className="muted">
-                    {(t.alongM / 1000).toFixed(2)} km · {Math.round(t.speedMps * 3.6)} km/h · GPS {Math.max(0, Math.round((now - t.lastGpsAt) / 1000))} s ago
-                  </span>
+                  <div>
+                    <h2>Network</h2>
+                    <p className="muted">{online ? 'Phones can reach the server.' : 'Phones are cut off. Signals carry on over LoRa and the estimated position.'}</p>
+                  </div>
+                  <Toggle checked={online} onChange={switchNetwork} label="Phone to server network" disabled={busy || status !== 'connected'} />
                 </div>
-                <ol className="control-signals">
-                  {t.signals.map((s) => (
-                    <li key={s.id}>
-                      <span className="control-signal-name">{s.name}</span>
-                      <span className="muted">{(s.distanceAlongM / 1000).toFixed(2)} km</span>
-                      <Chip tone={signalTone(s.state, s.verified)} title={`source: ${s.source}`}>
-                        {stateLabel[s.state]}
-                        {s.verified ? ' ✓' : ''}
-                      </Chip>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            ))}
+                <Chip tone={online ? 'ok' : 'danger'}>{online ? 'Network ON' : 'Network OFF'}</Chip>
+              </Card>
+
+              <Card>
+                <h2>Live trips</h2>
+                {trips.length === 0 && <p className="muted">No trip in progress.</p>}
+                {trips.map((t) => (
+                  <div key={t.tripId} className="control-trip">
+                    <div className="control-row">
+                      <strong>{t.tripId}</strong>
+                      <span className="muted">
+                        {(t.alongM / 1000).toFixed(2)} km · {Math.round(t.speedMps * 3.6)} km/h · GPS {Math.max(0, Math.round((now - t.lastGpsAt) / 1000))} s ago
+                      </span>
+                    </div>
+                    <ol className="control-signals">
+                      {t.signals.map((s) => (
+                        <li key={s.id}>
+                          <span className="control-signal-name">{s.name}</span>
+                          <span className="muted">{(s.distanceAlongM / 1000).toFixed(2)} km</span>
+                          <Chip tone={signalTone(s.state, s.verified)} title={`source: ${s.source}`}>
+                            {stateLabel[s.state]}
+                            {s.verified ? ' ✓' : ''}
+                          </Chip>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                ))}
+              </Card>
+            </div>
+          </div>
+
+          <Card className="control-log">
+            <div className="control-row">
+              <h2>Live log</h2>
+              <select className="input control-filter" value={filter} onChange={(e) => setFilter(e.target.value as LogKind | 'all')} aria-label="Show">
+                <option value="all">Everything</option>
+                {(Object.keys(kindTone) as LogKind[]).map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <ol className="control-log-list" aria-live="polite">
+              {shown.map((e) => (
+                <li key={e.id}>
+                  <time className="muted">{time(e.at)}</time>
+                  <Chip tone={kindTone[e.kind]}>{e.kind}</Chip>
+                  <span>{e.text}</span>
+                </li>
+              ))}
+              {shown.length === 0 && <li className="muted">Nothing yet.</li>}
+            </ol>
           </Card>
         </div>
-
-        <Card className="control-log">
-          <div className="control-row">
-            <h2>Live log</h2>
-            <select className="input control-filter" value={filter} onChange={(e) => setFilter(e.target.value as LogKind | 'all')} aria-label="Show">
-              <option value="all">Everything</option>
-              {(Object.keys(kindTone) as LogKind[]).map((k) => (
-                <option key={k} value={k}>
-                  {k}
-                </option>
-              ))}
-            </select>
-          </div>
-          <ol className="control-log-list" aria-live="polite">
-            {shown.map((e) => (
-              <li key={e.id}>
-                <time className="muted">{time(e.at)}</time>
-                <Chip tone={kindTone[e.kind]}>{e.kind}</Chip>
-                <span>{e.text}</span>
-              </li>
-            ))}
-            {shown.length === 0 && <li className="muted">Nothing yet.</li>}
-          </ol>
-        </Card>
-      </div>
+      </section>
     </div>
   )
 }

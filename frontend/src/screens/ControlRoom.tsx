@@ -2,6 +2,7 @@
  * Control room for the demo (open the app with ?control). Needs the server's admin key.
  * Shows the server's live log and the live trips, and has the network switch that cuts the
  * phones off from the server to show the signals carrying on over LoRa.
+ * The presenter panel on top runs the simulated demo scenarios (see PresenterPanel).
  * For the people running the demo, so it is in English only.
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -10,6 +11,8 @@ import { config } from '../config'
 import { useResolvedTheme } from '../state/settings'
 import { AliveMark } from '../components/Icons'
 import { Button, Card, Chip, Field, TextInput, Toggle, type Tone } from '../components/ui'
+import { PresenterPanel, type DemoCommand } from './PresenterPanel'
+import { emptyView, nextView, type DemoEvent, type DemoFrame, type DemoStatus, type DemoView } from '../services/demo'
 
 type LogKind = 'system' | 'auth' | 'driver' | 'trip' | 'signal' | 'camera' | 'network'
 type LogEntry = { id: number; at: number; kind: LogKind; text: string; tripId?: string; signalId?: string; driverId?: string }
@@ -45,7 +48,7 @@ function signalTone(state: SignalState, verified: boolean): Tone {
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
 export function ControlRoom() {
-  useResolvedTheme()
+  const theme = useResolvedTheme()
   const [key, setKey] = useState(() => sessionStorage.getItem(KEY_STORE) ?? '')
   const [draft, setDraft] = useState('')
   const [status, setStatus] = useState<'idle' | 'connecting' | 'connected' | 'refused'>(key ? 'connecting' : 'idle')
@@ -56,6 +59,9 @@ export function ControlRoom() {
   const [online, setOnline] = useState(true)
   const [busy, setBusy] = useState(false)
   const [filter, setFilter] = useState<LogKind | 'all'>('all')
+  const [demoStatus, setDemoStatus] = useState<DemoStatus | null>(null)
+  const [demoView, setDemoView] = useState<DemoView>(emptyView)
+  const [demoEvents, setDemoEvents] = useState<DemoEvent[]>([])
   const socket = useRef<Socket | null>(null)
 
   useEffect(() => {
@@ -88,6 +94,15 @@ export function ControlRoom() {
       setNow(Date.now())
     })
     s.on('network', (n: { online: boolean }) => setOnline(n.online))
+    s.on('demo:status', (st: DemoStatus | null) => {
+      setDemoStatus(st)
+      if (!st) {
+        setDemoView(emptyView)
+        setDemoEvents([])
+      }
+    })
+    s.on('demo:frame', (f: DemoFrame) => setDemoView((v) => nextView(v, f)))
+    s.on('demo:event', (e: DemoEvent) => setDemoEvents((list) => (e.kind === 'start' ? [e] : [e, ...list])))
     return () => {
       s.close()
       socket.current = null
@@ -111,6 +126,24 @@ export function ControlRoom() {
     })
   }
 
+  /** Sends a demo command; resolves to an error message, or null when the server took it. */
+  const sendDemo = (c: DemoCommand) =>
+    new Promise<string | null>((resolve) => {
+      const s = socket.current
+      if (!s?.connected) return resolve('Not connected to the server.')
+      const done = (err: unknown, res?: { status?: DemoStatus | null; error?: string }) => {
+        if (err) return resolve('The server did not answer.')
+        if (res?.error) return resolve(res.error === 'demo_route_missing' ? 'The server has no demo route.' : res.error)
+        if (res && 'status' in res) setDemoStatus(res.status ?? null)
+        resolve(null)
+      }
+      if (c.cmd === 'start') {
+        setDemoView(emptyView)
+        setDemoEvents([])
+        s.timeout(5_000).emit('demo:start', { scenario: c.scenario, settings: { speed: c.speed } }, done)
+      } else s.timeout(5_000).emit(`demo:${c.cmd}`, done)
+    })
+
   const shown = useMemo(() => (filter === 'all' ? log : log.filter((e) => e.kind === filter)), [log, filter])
 
   if (!key || status === 'refused') {
@@ -121,7 +154,7 @@ export function ControlRoom() {
             <AliveMark size={36} />
             <h1>ALIVE Control Room</h1>
           </div>
-          <p className="muted">Live log, live trips and the network switch for the demo.</p>
+          <p className="muted">Presenter panel, live log, live trips and the network switch for the demo.</p>
           <form onSubmit={signIn}>
             <Field label="Admin key" error={error || null}>
               <TextInput type="password" value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus autoComplete="off" />
@@ -144,6 +177,8 @@ export function ControlRoom() {
         </div>
         <Chip tone={status === 'connected' ? 'ok' : 'warn'}>{status === 'connected' ? 'Connected to server' : 'Connecting…'}</Chip>
       </header>
+
+      <PresenterPanel theme={theme} connected={status === 'connected'} status={demoStatus} view={demoView} events={demoEvents} send={sendDemo} />
 
       <div className="control-grid">
         <div className="control-side">

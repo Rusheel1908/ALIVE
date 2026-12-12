@@ -24,10 +24,22 @@ export function TripDetail({ tripId }: { tripId: string }) {
       <p className="muted small">{formatDateTime(trip.startedAt ?? trip.createdAt)}</p>
       {s && (
         <div className="saved-inline">
-          {t('time_saved')}: <strong>{formatDuration(s.estimatedSavedS)}</strong> <Chip tone="info">{t('estimated_label')}</Chip>
-          <small className="muted">
-            {t('calculated_saved')}: {s.calculatedSavedS === null ? t('calculated_na') : formatDuration(s.calculatedSavedS)}
-          </small>
+          {s.calculatedSavedS !== null ? (
+            <>
+              {t('time_saved')}: <strong>{formatDuration(s.calculatedSavedS)}</strong> <Chip tone="ok">{t('calculated_label')}</Chip>
+              <small className="muted">{t('calc_basis', { n: s.calculatedFrom ?? 0 })}</small>
+              <small className="muted">
+                {t('estimated_label')}: {formatDuration(s.estimatedSavedS)}
+              </small>
+            </>
+          ) : (
+            <>
+              {t('time_saved')}: <strong>{formatDuration(s.estimatedSavedS)}</strong> <Chip tone="info">{t('estimated_label')}</Chip>
+              <small className="muted">
+                {t('calculated_saved')}: {t('calculated_na')}
+              </small>
+            </>
+          )}
         </div>
       )}
       <TripStatsGrid trip={trip} />

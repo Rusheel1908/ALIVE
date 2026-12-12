@@ -117,8 +117,10 @@ export type TripStats = {
   signalsCoordinated: number
   signalsConfirmed: number
   estimatedSavedS: number
-  /** null until there is enough baseline data to calculate a real saving. */
+  /** Calculated by the server from the GPS trace at each signal; null until it has (or without enough GPS). */
   calculatedSavedS: number | null
+  /** How many signals the calculated figure is based on. */
+  calculatedFrom?: number
   completedAt: number
   outcome: 'completed' | 'cancelled'
 }

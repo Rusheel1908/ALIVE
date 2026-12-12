@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type { DatabaseSync } from "node:sqlite";
 import { config } from "./config.js";
 import { isRegisteredHospital } from "./hospitals.js";
+import type { SmsSender } from "./sms.js";
 
 const scryptAsync = promisify(scrypt) as (pin: string, salt: string, keylen: number) => Promise<Buffer>;
 
@@ -24,7 +25,8 @@ export type AuthErrorCode =
   | "rejected"
   // new on the server, not yet known to the app:
   | "too_many_requests"
-  | "unauthorized";
+  | "unauthorized"
+  | "sms_failed";
 
 export class AuthError extends Error {
   constructor(
@@ -90,11 +92,12 @@ export class AuthService {
     private opts: AuthOptions = config,
     private now: () => number = Date.now,
     private log: (line: string) => void = () => {},
+    private sms: SmsSender | null = null,
   ) {}
 
   // ---------- OTP ----------
 
-  requestOtp(mobile: unknown, purpose: unknown): OtpRequest {
+  async requestOtp(mobile: unknown, purpose: unknown): Promise<OtpRequest> {
     if (!isValidMobile(mobile)) throw new AuthError("invalid_mobile");
     if (!PURPOSES.includes(purpose as OtpPurpose)) throw new AuthError("missing_fields");
     const now = this.now();
@@ -115,11 +118,26 @@ export class AuthService {
     this.db
       .prepare("INSERT INTO otps (request_id, mobile, purpose, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(requestId, mobile, purpose as string, sha256(`${requestId}:${code}`), now, expiresAt);
+    const masked = `******${mobile.slice(-4)}`;
+    if (this.sms) {
+      try {
+        await this.sms.sendOtp(mobile, code, Math.max(1, Math.round(this.opts.otpTtlS / 60)));
+        this.log(`OTP for ${masked} (${purpose}) sent by SMS (${this.sms.name})`);
+      } catch (e) {
+        // The driver never got this code: drop it, so it neither works nor counts towards the limits.
+        this.db.prepare("DELETE FROM otps WHERE request_id = ?").run(requestId);
+        this.log(`OTP SMS to ${masked} failed (${this.sms.name}): ${(e as Error).message}`);
+        throw new AuthError("sms_failed");
+      }
+    } else if (!this.opts.otpDevCodes) {
+      this.db.prepare("DELETE FROM otps WHERE request_id = ?").run(requestId);
+      this.log(`OTP for ${masked} not sent: no SMS gateway (SMS_PROVIDER) and OTP_DEV_CODES is off`);
+      throw new AuthError("sms_failed");
+    }
     if (this.opts.otpDevCodes) {
-      this.log(`OTP for ******${mobile.slice(-4)} (${purpose}): ${code}  [development: no SMS gateway]`);
+      this.log(`OTP for ${masked} (${purpose}): ${code}  [development code]`);
       return { requestId, expiresAt, devCode: code };
     }
-    // A real SMS sender goes here.
     return { requestId, expiresAt };
   }
 

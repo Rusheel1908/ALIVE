@@ -1,6 +1,6 @@
 import { config } from '../config'
 import { newTripId } from '../lib/crypto'
-import { haversine, projectOnLine, type LatLng } from '../lib/geo'
+import { cumulativeDistances, haversine, projectOnLine, type LatLng } from '../lib/geo'
 import { load, save } from '../lib/storage'
 import { createStore, useStore } from '../lib/store'
 import { tr } from '../i18n'
@@ -8,6 +8,7 @@ import * as coordination from '../services/coordination'
 import { locationStore, onFix, type Fix } from '../services/location'
 import { notify } from '../services/notifications'
 import { speak } from '../services/voice'
+import { fetchTrip, fetchTripHistory, type ServerTrip } from '../services/tripHistory'
 import type { AliveEventType } from '../services/coordination'
 import type { Place, RouteInfo, Signal, SignalState, Trip, TripEventType, TripState, TripStats } from '../types'
 
@@ -17,10 +18,103 @@ export const tripStore = createStore<TripStoreState>({ active: null, history: []
 export const useTrips = () => useStore(tripStore)
 
 let owner: string | null = null
+let authToken: string | null = null
 
-export function loadTrips(driverId: string): void {
+export function loadTrips(driverId: string, token?: string): void {
   owner = driverId
+  authToken = token ?? null
   tripStore.set({ active: load<Trip | null>(`trip.active.${driverId}`, null), history: load<Trip[]>(`trip.history.${driverId}`, []) })
+  void syncTripHistory()
+}
+
+// ---------- trip history from the server ----------
+
+/** A trip the server has but this phone does not (e.g. recorded on another phone). */
+function fromServer(st: ServerTrip): Trip | null {
+  if (!st.stats) return null
+  const summary = st.route as { distanceM?: number; durationS?: number; provider?: string; geometry?: [number, number][] } | null
+  const geometry = Array.isArray(summary?.geometry) ? summary.geometry.map(([lat, lng]) => ({ lat, lng })) : []
+  const route: RouteInfo | null = geometry.length
+    ? { geometry, cumulative: cumulativeDistances(geometry), distanceM: summary?.distanceM ?? 0, durationS: summary?.durationS ?? 0, provider: summary?.provider ?? 'server' }
+    : null
+  const start = st.start as (LatLng & { label?: string }) | null
+  return {
+    id: st.tripId,
+    driverId: st.driverId,
+    state: st.stats.outcome === 'completed' ? 'completed' : 'cancelled',
+    start: start && Number.isFinite(start.lat) ? start : { lat: NaN, lng: NaN },
+    hospital: (st.hospital as Place | null) ?? null,
+    route,
+    signals: st.signals.map((x) => ({
+      id: x.id,
+      name: x.name,
+      location: x.location,
+      distanceAlongM: x.distanceAlongM,
+      state: x.state as SignalState,
+      verified: x.verified,
+      source: 'server' as const,
+    })),
+    createdAt: st.startedAt,
+    startedAt: st.startedAt,
+    endedAt: st.endedAt ?? undefined,
+    progressAlongM: 0,
+    offRouteM: 0,
+    distanceTravelledM: st.stats.distanceM,
+    path: [],
+    events: [],
+    hospitalChanges: 0,
+    stats: {
+      durationS: st.stats.durationS,
+      distanceM: st.stats.distanceM,
+      signalsCoordinated: st.stats.signalsCoordinated,
+      signalsConfirmed: st.stats.signalsConfirmed,
+      estimatedSavedS: st.stats.estimatedSavedS ?? st.stats.signalsCoordinated * config.assumedSignalDelayS,
+      calculatedSavedS: st.stats.calculatedSavedS,
+      calculatedFrom: st.stats.signalSavings.filter((x) => x.covered).length,
+      completedAt: st.stats.completedAt,
+      outcome: st.stats.outcome,
+    },
+  }
+}
+
+/** Adds the server's calculated time saved to trips on this phone, and adds trips only the server has. */
+function mergeServerTrips(local: Trip[], server: ServerTrip[]): Trip[] {
+  const byId = new Map(local.map((t) => [t.id, t]))
+  for (const st of server) {
+    if (!st.stats) continue
+    const mine = byId.get(st.tripId)
+    if (mine?.stats) {
+      byId.set(st.tripId, {
+        ...mine,
+        stats: { ...mine.stats, calculatedSavedS: st.stats.calculatedSavedS, calculatedFrom: st.stats.signalSavings.filter((x) => x.covered).length },
+      })
+    } else if (!mine) {
+      const t = fromServer(st)
+      if (t) byId.set(t.id, t)
+    }
+  }
+  return [...byId.values()].sort((a, b) => (b.startedAt ?? b.createdAt) - (a.startedAt ?? a.createdAt))
+}
+
+function applyServerTrips(server: ServerTrip[], forOwner: string) {
+  if (owner !== forOwner || !server.length) return
+  tripStore.set((s) => ({ ...s, history: mergeServerTrips(s.history, server) }))
+  persist()
+}
+
+/** Fetches the trip history from the server and merges it in. Quietly does nothing while offline. */
+export async function syncTripHistory(): Promise<void> {
+  if (config.authMode === 'local' || !authToken || !owner) return
+  const forOwner = owner
+  const server = await fetchTripHistory(authToken)
+  if (server) applyServerTrips(server, forOwner)
+}
+
+async function refreshTrip(tripId: string): Promise<void> {
+  if (config.authMode === 'local' || !authToken || !owner) return
+  const forOwner = owner
+  const st = await fetchTrip(authToken, tripId)
+  if (st) applyServerTrips([st], forOwner)
 }
 
 function persist() {
@@ -281,6 +375,7 @@ function finish(outcome: 'completed' | 'cancelled') {
     signalsConfirmed: t.signals.filter((s) => s.everConfirmed).length,
     estimatedSavedS: t.signals.filter((s) => s.everRequested).length * config.assumedSignalDelayS,
     calculatedSavedS: null,
+    calculatedFrom: 0,
     completedAt: endedAt,
     outcome,
   }
@@ -305,6 +400,9 @@ export function initTripRuntime(): void {
     const mark = (t: Trip) => (t.events.some((e) => e.id === eventId) ? { ...t, events: t.events.map((e) => (e.id === eventId ? { ...e, synced: true } : e)) } : t)
     tripStore.set((s) => ({ active: s.active && mark(s.active), history: s.history.map(mark) }))
     persist()
+    // Once the server has the end of a trip, it has calculated the time saved: fetch it.
+    const ended = tripStore.get().history.find((t) => t.events.some((e) => e.id === eventId && (e.type === 'trip_completed' || e.type === 'trip_cancelled')))
+    if (ended) void refreshTrip(ended.id)
   })
 
   let gpsStatus = locationStore.get().status

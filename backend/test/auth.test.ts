@@ -22,14 +22,14 @@ function setup(over: Partial<AuthOptions> = {}) {
   let clock = 1_000_000;
   const auth = new AuthService(openDb(":memory:"), { ...opts, ...over }, () => clock);
   const advance = (ms: number) => (clock += ms);
-  const otp = (mobile: string, purpose: "register" | "reset_pin" | "change_mobile") => {
-    const r = auth.requestOtp(mobile, purpose);
+  const otp = async (mobile: string, purpose: "register" | "reset_pin" | "change_mobile") => {
+    const r = await auth.requestOtp(mobile, purpose);
     auth.verifyOtp(r.requestId, r.devCode);
     advance(opts.otpCooldownS * 1000);
     return r.requestId;
   };
-  const register = (mobile = "9876543210", employeeId = "emp1") =>
-    auth.register({ fullName: "Asha", mobile, hospitalId: "victoria", employeeId, pin: "1234" }, otp(mobile, "register"));
+  const register = async (mobile = "9876543210", employeeId = "emp1") =>
+    auth.register({ fullName: "Asha", mobile, hospitalId: "victoria", employeeId, pin: "1234" }, await otp(mobile, "register"));
   return { auth, advance, otp, register };
 }
 
@@ -45,7 +45,7 @@ const code = async (p: Promise<unknown> | (() => unknown)) => {
 
 test("register needs a verified OTP for that mobile, then waits for approval", async () => {
   const { auth, register } = setup();
-  const r = auth.requestOtp("9876543210", "register");
+  const r = await auth.requestOtp("9876543210", "register");
   assert.equal(await code(auth.register({ fullName: "A", mobile: "9876543210", hospitalId: "victoria", employeeId: "E", pin: "1234" }, r.requestId)), "otp_invalid");
   const d = await register("9123456780");
   assert.equal(d.approval, "pending");
@@ -57,32 +57,32 @@ test("duplicates, bad input and unknown hospitals are refused", async () => {
   await register("9876543210", "E1");
   assert.equal(await code(register("9876543211", "e1")), "duplicate_employee");
   assert.equal(await code(register("9876543210", "E2")), "duplicate_mobile");
-  assert.equal(await code(() => auth.requestOtp("12345", "register")), "invalid_mobile");
+  assert.equal(await code(auth.requestOtp("12345", "register")), "invalid_mobile");
   assert.equal(
-    await code(auth.register({ fullName: "A", mobile: "9000000001", hospitalId: "nowhere", employeeId: "E9", pin: "1234" }, otp("9000000001", "register"))),
+    await code(auth.register({ fullName: "A", mobile: "9000000001", hospitalId: "nowhere", employeeId: "E9", pin: "1234" }, await otp("9000000001", "register"))),
     "missing_fields",
   );
 });
 
-test("OTP: wrong code, expiry, attempt limit and request limits", () => {
+test("OTP: wrong code, expiry, attempt limit and request limits", async () => {
   const { auth, advance } = setup();
-  const r = auth.requestOtp("9876543210", "register");
+  const r = await auth.requestOtp("9876543210", "register");
   assert.throws(() => auth.verifyOtp(r.requestId, "nope"), { code: "otp_invalid" });
-  assert.throws(() => auth.requestOtp("9876543210", "register"), { code: "too_many_requests" }); // cooldown
+  await assert.rejects(auth.requestOtp("9876543210", "register"), { code: "too_many_requests" }); // cooldown
   for (let i = 0; i < 4; i++) assert.throws(() => auth.verifyOtp(r.requestId, "nope"));
   assert.throws(() => auth.verifyOtp(r.requestId, r.devCode), { code: "otp_invalid" }); // used up its attempts
 
   advance(31_000);
-  const r2 = auth.requestOtp("9876543210", "register");
+  const r2 = await auth.requestOtp("9876543210", "register");
   advance(301_000);
   assert.throws(() => auth.verifyOtp(r2.requestId, r2.devCode), { code: "otp_expired" });
 
   for (let i = 0; i < 3; i++) {
     advance(31_000);
-    auth.requestOtp("9876543210", "register");
+    await auth.requestOtp("9876543210", "register");
   }
   advance(31_000);
-  assert.throws(() => auth.requestOtp("9876543210", "register"), { code: "too_many_requests" }); // 5 per hour
+  await assert.rejects(auth.requestOtp("9876543210", "register"), { code: "too_many_requests" }); // 5 per hour
 });
 
 test("login: wrong PIN locks after 5 tries, sessions work and expire", async () => {
@@ -125,13 +125,14 @@ test("reset PIN signs out every device; change mobile needs an OTP for the new n
   const { auth, otp, register } = setup();
   const d = await register();
   const { session } = await auth.login("EMP1", "1234");
-  assert.equal(await code(auth.resetPin("EMP1", "9000000000", otp("9000000000", "reset_pin"), "5678")), "not_found");
-  await auth.resetPin("EMP1", "9876543210", otp("9876543210", "reset_pin"), "5678");
+  assert.equal(await code(auth.resetPin("EMP1", "9000000000", await otp("9000000000", "reset_pin"), "5678")), "not_found");
+  await auth.resetPin("EMP1", "9876543210", await otp("9876543210", "reset_pin"), "5678");
   assert.throws(() => auth.session(session.token), { code: "unauthorized" });
   await auth.login("EMP1", "5678");
 
-  assert.throws(() => auth.changeMobile(d.driverId, "9111111111", otp("9222222222", "change_mobile")), { code: "otp_invalid" });
-  assert.equal(auth.changeMobile(d.driverId, "9111111111", otp("9111111111", "change_mobile")).mobile, "9111111111");
+  const wrongOtp = await otp("9222222222", "change_mobile");
+  assert.throws(() => auth.changeMobile(d.driverId, "9111111111", wrongOtp), { code: "otp_invalid" });
+  assert.equal(auth.changeMobile(d.driverId, "9111111111", await otp("9111111111", "change_mobile")).mobile, "9111111111");
   assert.equal(auth.updateName(d.driverId, "  Asha K ").fullName, "Asha K");
 });
 

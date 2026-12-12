@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useT } from '../i18n'
 import { formatDateTime, formatDistance, formatDuration, isSameDay } from '../lib/format'
 import { nav } from '../state/nav'
-import { useTrips } from '../state/trip'
+import { syncTripHistory, useTrips } from '../state/trip'
 import { IconChevron } from '../components/Icons'
 import { Chip, Field, Screen, TextInput } from '../components/ui'
 
@@ -10,6 +10,10 @@ export function TripHistory() {
   const t = useT()
   const { history } = useTrips()
   const [date, setDate] = useState('')
+
+  useEffect(() => {
+    void syncTripHistory()
+  }, [])
 
   const filtered = date ? history.filter((trip) => isSameDay(trip.createdAt, new Date(`${date}T00:00`).getTime())) : history
 
@@ -50,7 +54,15 @@ export function TripHistory() {
                   <span>{formatDuration(trip.stats?.durationS ?? NaN)}</span>
                   <span>{formatDistance(trip.stats?.distanceM ?? NaN)}</span>
                   <span>
-                    {t('time_saved')}: {formatDuration(trip.stats?.estimatedSavedS ?? 0)} <small>({t('estimated')})</small>
+                    {trip.stats && trip.stats.calculatedSavedS !== null ? (
+                      <>
+                        {t('time_saved')}: {formatDuration(trip.stats.calculatedSavedS)} <small>({t('calculated_label')})</small>
+                      </>
+                    ) : (
+                      <>
+                        {t('time_saved')}: {formatDuration(trip.stats?.estimatedSavedS ?? 0)} <small>({t('estimated')})</small>
+                      </>
+                    )}
                   </span>
                 </div>
                 <IconChevron className="rot-270 history-go" size={18} />

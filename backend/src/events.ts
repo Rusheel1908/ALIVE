@@ -1,13 +1,28 @@
 import { config } from "./config.js";
 import { ALIVE_EVENT_TYPES, type AliveEvent, type EventAck, type GpsPayload, type SignalSummary } from "./contract.js";
+import type { DatabaseSync } from "node:sqlite";
 import type { Coordinator, Log } from "./coordinator.js";
+import type { TripService } from "./trips.js";
 
-/** Remembers event ids for a while so events re-sent after a reconnect are applied once. */
+/**
+ * Remembers event ids for a while so events re-sent after a reconnect are applied once.
+ * With a database the ids survive a server restart.
+ */
 export class Dedupe {
   private seen = new Map<string, number>();
+  private checks = 0;
+
+  constructor(private db?: DatabaseSync) {}
 
   /** Returns true the first time an id is seen. */
   first(id: string, now: number): boolean {
+    if (this.db) {
+      if (++this.checks % 1_000 === 0) this.db.prepare("DELETE FROM seen_events WHERE at <= ?").run(now - config.dedupeTtlMs);
+      const r = this.db
+        .prepare("INSERT INTO seen_events (event_id, at) VALUES (?, ?) ON CONFLICT (event_id) DO UPDATE SET at = excluded.at WHERE seen_events.at <= ?")
+        .run(id, now, now - config.dedupeTtlMs);
+      return Number(r.changes) > 0;
+    }
     if (this.seen.size > 10_000) this.prune(now);
     const at = this.seen.get(id);
     if (at !== undefined && now - at < config.dedupeTtlMs) return false;
@@ -67,8 +82,12 @@ function parseGps(p: Record<string, unknown>): GpsPayload | null {
  * Applies one event from a connected driver. Events that can never apply are answered
  * ok with `ignored`, because `ok: false` makes the app retry them forever.
  */
-export function handleEvent(raw: unknown, socketDriverId: string, deps: { coordinator: Coordinator; dedupe: Dedupe; log: Log; now: number }): EventAck {
-  const { coordinator, dedupe, log, now } = deps;
+export function handleEvent(
+  raw: unknown,
+  socketDriverId: string,
+  deps: { coordinator: Coordinator; dedupe: Dedupe; log: Log; now: number; trips?: TripService },
+): EventAck {
+  const { coordinator, dedupe, log, now, trips } = deps;
   const evt = parseEvent(raw);
   if (typeof evt === "string") {
     log(`ignored event from ${socketDriverId}: ${evt}`);
@@ -82,6 +101,9 @@ export function handleEvent(raw: unknown, socketDriverId: string, deps: { coordi
   if (evt.type !== "gps" && !dedupe.first(evt.eventId, now)) return { ok: true, duplicate: true };
 
   const { tripId, payload } = evt;
+  // Start and end use the phone's time when it is plausible: these events may arrive late,
+  // after being queued on the phone while it was offline.
+  const happenedAt = evt.at <= now + 5 * 60_000 && evt.at >= now - 24 * 3_600_000 ? evt.at : now;
   const needsTrip = evt.type !== "duty_changed";
   if (needsTrip && !tripId) return { ok: true, ignored: "missing tripId" };
   const trip = tripId as string;
@@ -94,19 +116,28 @@ export function handleEvent(raw: unknown, socketDriverId: string, deps: { coordi
     case "hospital_changed": {
       const signals = parseSignals(payload.signals);
       if (!signals) return { ok: true, ignored: "bad signals" };
-      if (evt.type === "trip_started") coordinator.startTrip(evt.driverId, trip, signals, now);
-      else coordinator.changeRoute(trip, signals, now);
+      if (evt.type === "trip_started") {
+        // A trip the server already has (live or finished) is never started again.
+        if (trips?.known(trip) || coordinator.has(trip)) return { ok: true, ignored: "trip already known" };
+        trips?.begin({ tripId: trip, driverId: evt.driverId, startedAt: happenedAt, start: payload.start, hospital: payload.hospital, route: payload.route });
+        coordinator.startTrip(evt.driverId, trip, signals, now);
+      } else {
+        trips?.setRoute(trip, payload.hospital, payload.route);
+        coordinator.changeRoute(trip, signals, now);
+      }
       break;
     }
     case "gps": {
       const gps = parseGps(payload);
       if (!gps) return { ok: true, ignored: "bad gps" };
+      if (!coordinator.has(trip)) break;
+      trips?.addPoint(trip, gps, now);
       coordinator.gps(trip, gps, now);
       break;
     }
     case "signals_released": {
       const ids = Array.isArray(payload.signalIds) ? payload.signalIds.filter(isStr) : [];
-      coordinator.releaseSignals(trip, ids);
+      coordinator.releaseSignals(trip, ids, now);
       break;
     }
     case "signal_passed_gps":
@@ -114,10 +145,12 @@ export function handleEvent(raw: unknown, socketDriverId: string, deps: { coordi
       break;
     case "hospital_arrival":
       log(`trip ${trip} arrived at hospital${payload.confirmedByDriver ? " (confirmed by driver, GPS not near)" : ""}`);
+      trips?.arrived(trip, happenedAt);
       break;
     case "trip_completed":
     case "trip_cancelled":
-      coordinator.endTrip(trip, evt.type === "trip_completed" ? "completed" : "cancelled");
+      trips?.setAppStats(trip, payload);
+      coordinator.endTrip(trip, evt.type === "trip_completed" ? "completed" : "cancelled", happenedAt);
       break;
   }
   return { ok: true };

@@ -17,6 +17,7 @@ const STATUS: Record<AuthErrorCode, number> = {
   not_found: 404,
   locked: 423,
   too_many_requests: 429,
+  sms_failed: 503,
 };
 
 const bearer = (req: Request) => req.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];

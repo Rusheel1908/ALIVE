@@ -16,10 +16,24 @@ export const config = {
   /** Needed for the hospital admin routes (approve / reject drivers). Empty turns them off. */
   adminKey: process.env.ADMIN_KEY ?? "",
   /**
-   * There is no SMS gateway yet, so by default the OTP is returned in the response (as `devCode`)
-   * and printed in the server log. Set OTP_DEV_CODES=false once a real SMS sender is connected.
+   * Returns the OTP in the response (as `devCode`) and prints it in the server log, for development.
+   * On by default only while no SMS gateway is set (SMS_PROVIDER); OTP_DEV_CODES=true|false overrides.
    */
-  otpDevCodes: process.env.OTP_DEV_CODES !== "false",
+  otpDevCodes: process.env.OTP_DEV_CODES ? process.env.OTP_DEV_CODES === "true" : !process.env.SMS_PROVIDER,
+
+  // ---------- SMS gateway for OTPs (see src/sms.ts) ----------
+  /** msg91 or twilio. Empty = no SMS is sent. */
+  smsProvider: (process.env.SMS_PROVIDER ?? "").trim().toLowerCase(),
+  smsTimeoutMs: num("SMS_TIMEOUT_MS", 10_000),
+  /** MSG91 (India): auth key, and the id of the DLT-approved OTP template set up in MSG91. */
+  msg91AuthKey: process.env.MSG91_AUTH_KEY ?? "",
+  msg91TemplateId: process.env.MSG91_TEMPLATE_ID ?? "",
+  /** Name of the template variable that holds the code, as written in the MSG91 template (##otp##). */
+  msg91OtpVar: process.env.MSG91_OTP_VAR || "otp",
+  /** Twilio: account SID, auth token, and the sender (a phone number, or a Messaging Service SID starting MG). */
+  twilioAccountSid: process.env.TWILIO_ACCOUNT_SID ?? "",
+  twilioAuthToken: process.env.TWILIO_AUTH_TOKEN ?? "",
+  twilioFrom: process.env.TWILIO_FROM ?? "",
   /** Approve new drivers automatically after this many seconds (0 = only the admin approves). */
   autoApproveS: num("AUTO_APPROVE_S", 0),
   sessionHours: num("SESSION_HOURS", 12),
@@ -54,4 +68,23 @@ export const config = {
   deadReckonMaxS: num("DEAD_RECKON_MAX_S", 120),
   /** Remember event ids this long to ignore repeats. */
   dedupeTtlMs: num("DEDUPE_TTL_MS", 6 * 3_600_000),
+  /** A live trip not updated for this long is not restored after a restart (it is closed as abandoned). */
+  liveTripMaxAgeH: num("LIVE_TRIP_MAX_AGE_H", 6),
+
+  // ---------- calculated time saved (see src/timeSaved.ts) ----------
+  /**
+   * Usual signal timing, used where a junction has no timing of its own in SIGNAL_TIMINGS_PATH.
+   * A vehicle arriving at a random moment waits red² / (2 × cycle) on average: 80 s red in a
+   * 120 s cycle gives about 27 s.
+   */
+  signalCycleS: num("SIGNAL_CYCLE_S", 120),
+  signalRedS: num("SIGNAL_RED_S", 80),
+  /** Optional JSON file: { "<signalId>": { "cycleS": 150, "redS": 100 }, ... } */
+  signalTimingsPath: process.env.SIGNAL_TIMINGS_PATH ?? "",
+  /** GPS within this distance of a signal counts as being at it. */
+  signalZoneM: num("SIGNAL_ZONE_M", 150),
+  /** Below this speed the ambulance counts as stopped. */
+  stoppedSpeedMps: num("STOPPED_SPEED_MPS", 1.5),
+  /** GPS gaps longer than this are not counted (the ambulance's speed in the gap is unknown). */
+  maxGpsGapS: num("MAX_GPS_GAP_S", 15),
 };

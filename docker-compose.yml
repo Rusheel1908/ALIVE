@@ -13,6 +13,14 @@ services:
       AUTO_APPROVE_S: ${AUTO_APPROVE_S:-0}
       # Optional key junction cameras must send in the x-camera-key header.
       CAMERA_KEY: ${CAMERA_KEY:-}
+      # SMS gateway for OTPs (msg91 or twilio; empty = none, OTPs shown as dev codes). See backend/src/sms.ts.
+      SMS_PROVIDER: ${SMS_PROVIDER:-}
+      MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
+      MSG91_TEMPLATE_ID: ${MSG91_TEMPLATE_ID:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_FROM: ${TWILIO_FROM:-}
+      OTP_DEV_CODES: ${OTP_DEV_CODES:-}
     volumes:
       - alive-data:/app/data
     depends_on:

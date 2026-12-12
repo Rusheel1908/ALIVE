@@ -8,6 +8,7 @@ import { adminOnly, authRoutes, sameText } from "./authRoutes.js";
 import { cameraRoutes } from "./camera.js";
 import { config } from "./config.js";
 import { Coordinator } from "./coordinator.js";
+import { DemoEngine, isScenarioId, type DemoSettings } from "./demoEngine.js";
 import { loadDemoRoute, type DemoRoute } from "./demoRoute.js";
 import { Dedupe, handleEvent } from "./events.js";
 import { LiveLog, type Log } from "./liveLog.js";
@@ -91,13 +92,31 @@ export function createAliveServer(deps: {
 
   /** The shared demo route and its 5 demo signals (read-only, no sign-in). Read once, then cached. */
   let demoRoute: DemoRoute | null = null;
-  app.get("/api/demo/route", (_req, res) => {
+  const getDemoRoute = () => {
     try {
-      demoRoute ??= loadDemoRoute(deps.demoRoutePath ?? config.demoRoutePath);
-      res.json(demoRoute);
+      return (demoRoute ??= loadDemoRoute(deps.demoRoutePath ?? config.demoRoutePath));
     } catch {
-      res.status(404).json({ error: "demo_route_missing" });
+      return null;
     }
+  };
+  app.get("/api/demo/route", (_req, res) => {
+    const route = getDemoRoute();
+    if (route) res.json(route);
+    else res.status(404).json({ error: "demo_route_missing" });
+  });
+
+  // The demo engine plays scenarios over the demo route, separately from live trips. It is run
+  // from the control room (below) and reports to it; the scenario list is public and read-only.
+  let demoEngine: DemoEngine | null = null;
+  const getDemoEngine = () => {
+    const route = getDemoRoute();
+    if (route) demoEngine ??= new DemoEngine(route, (event, payload) => control.emit(event, payload), { log: (text) => log(text, "system") });
+    return demoEngine;
+  };
+  app.get("/api/demo/scenarios", (_req, res) => {
+    const engine = getDemoEngine();
+    if (engine) res.json(engine.scenarios());
+    else res.status(404).json({ error: "demo_route_missing" });
   });
 
   /** Live trips and their signal states, for debugging and the demo. */
@@ -193,6 +212,24 @@ export function createAliveServer(deps: {
       if (typeof online === "boolean") setNetwork(online);
       if (typeof ack === "function") ack({ online: linkOnline });
     });
+
+    // Demo engine: start { scenario, settings? }, pause, resume, stop. Each acks with the status.
+    const demoStatus = getDemoEngine()?.status();
+    if (demoStatus) socket.emit("demo:status", demoStatus);
+    socket.on("demo:start", (raw: unknown, ack?: unknown) => {
+      const reply = typeof ack === "function" ? ack : () => {};
+      const engine = getDemoEngine();
+      const req = (raw ?? {}) as { scenario?: unknown; settings?: unknown };
+      if (!engine) return reply({ error: "demo_route_missing" });
+      if (!isScenarioId(req.scenario)) return reply({ error: "unknown_scenario" });
+      reply({ status: engine.start(req.scenario, demoOverrides(req.settings)) });
+    });
+    for (const cmd of ["pause", "resume", "stop"] as const) {
+      socket.on(`demo:${cmd}`, (ack?: unknown) => {
+        const status = getDemoEngine()?.[cmd]() ?? null;
+        if (typeof ack === "function") ack({ status });
+      });
+    }
   });
 
   liveLog.subscribe((entry) => control.emit("log", entry));
@@ -200,7 +237,24 @@ export function createAliveServer(deps: {
   const tripsTimer = setInterval(() => {
     if (control.sockets.size) control.emit("trips", coordinator.trips());
   }, 1_000);
-  httpServer.on("close", () => clearInterval(tripsTimer));
+  httpServer.on("close", () => {
+    clearInterval(tripsTimer);
+    demoEngine?.stop();
+  });
 
   return { app, httpServer, io, coordinator, auth, trips, liveLog, setNetwork };
+}
+
+/** Only known numeric settings (positive, finite) and a signal id are taken from the control room. */
+function demoOverrides(raw: unknown): Partial<DemoSettings> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Partial<DemoSettings> = {};
+  const numeric = ["speed", "requestLeadS", "greenLeadS", "restoreAfterS", "confirmTimeoutS", "failureWaitS", "offlineFromM", "offlineToM"] as const;
+  for (const k of numeric) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0 && (k !== "speed" || v > 0)) out[k] = v;
+  }
+  const id = (raw as Record<string, unknown>).failedSignalId;
+  if (typeof id === "string" && /^S\d{2}$/.test(id)) out.failedSignalId = id;
+  return out;
 }

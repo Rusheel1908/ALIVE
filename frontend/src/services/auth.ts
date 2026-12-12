@@ -1,11 +1,9 @@
 /**
  * Driver accounts.
  *
- * `AuthService` is the interface the screens use. `LocalAuthService` is a clearly labelled
- * development adapter that keeps accounts on this device, because the back end has no
- * account API yet. It has no SMS gateway (the OTP is shown on screen, marked as development)
- * and no hospital administrator (approval happens automatically, marked as development).
- * Replace it with a server-backed implementation of the same interface.
+ * `AuthService` is the interface the screens use. `ServerAuthService` (the default) calls the
+ * back end's login API. `LocalAuthService` is a development adapter that keeps accounts on this
+ * device, with no SMS gateway and automatic approval; choose it with VITE_AUTH_MODE=local.
  */
 import { config } from '../config'
 import { hashPin, randomDigits, randomHex, safeEqual } from '../lib/crypto'
@@ -25,6 +23,9 @@ export type AuthErrorCode =
   | 'locked'
   | 'not_found'
   | 'rejected'
+  | 'too_many_requests'
+  | 'unauthorized'
+  | 'network'
 
 export class AuthError extends Error {
   code: AuthErrorCode
@@ -205,4 +206,112 @@ class LocalAuthService implements AuthService {
   }
 }
 
-export const authService: AuthService = new LocalAuthService()
+/**
+ * Calls the back end's login API (backend/src/authRoutes.ts). The session token is kept on the
+ * phone with a copy of the driver's details, so a driver who loses the network mid-trip stays
+ * signed in; the server is asked again whenever it can be reached.
+ */
+class ServerAuthService implements AuthService {
+  readonly mode = 'server' as const
+
+  private token(): string | null {
+    const s = load<Session | null>('session', null)
+    return s && s.expiresAt > Date.now() ? s.token : null
+  }
+
+  private keep(session: Session, driver: Driver) {
+    save('session', session)
+    save('session.driver', driver)
+  }
+
+  private forget() {
+    remove('session')
+    remove('session.driver')
+  }
+
+  private async call<T>(method: string, path: string, body?: unknown, signedIn = false): Promise<T> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    const token = this.token()
+    if (token) headers.Authorization = `Bearer ${token}`
+    else if (signedIn) throw new AuthError('unauthorized')
+    let res: Response
+    try {
+      res = await fetch(`${config.backendUrl}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    } catch {
+      throw new AuthError('network')
+    }
+    const data = (await res.json().catch(() => ({}))) as { error?: string } & T
+    if (res.ok) return data
+    if (typeof data.error === 'string') throw new AuthError(data.error as AuthErrorCode)
+    throw new AuthError(res.status >= 500 ? 'network' : 'not_found')
+  }
+
+  async requestOtp(mobile: string, purpose: OtpPurpose): Promise<OtpRequest> {
+    if (!isValidMobile(mobile)) throw new AuthError('invalid_mobile')
+    return this.call<OtpRequest>('POST', '/api/auth/otp', { mobile, purpose })
+  }
+
+  async verifyOtp(requestId: string, code: string): Promise<void> {
+    await this.call('POST', '/api/auth/otp/verify', { requestId, code: code.trim() })
+  }
+
+  async register(input: RegisterInput, otpRequestId: string): Promise<Driver> {
+    return (await this.call<{ driver: Driver }>('POST', '/api/auth/register', { ...input, otpRequestId })).driver
+  }
+
+  async checkApproval(driverId: string): Promise<Driver> {
+    const { driver } = await this.call<{ driver: Driver }>('GET', `/api/auth/drivers/${encodeURIComponent(driverId)}/approval`)
+    const session = load<Session | null>('session', null)
+    if (session?.driverId === driverId) save('session.driver', driver)
+    return driver
+  }
+
+  async login(employeeId: string, pin: string): Promise<{ session: Session; driver: Driver }> {
+    const out = await this.call<{ session: Session; driver: Driver }>('POST', '/api/auth/login', { employeeId, pin })
+    this.keep(out.session, out.driver)
+    return out
+  }
+
+  async restore(): Promise<{ session: Session; driver: Driver } | null> {
+    const session = load<Session | null>('session', null)
+    if (!session || session.expiresAt < Date.now()) {
+      this.forget()
+      return null
+    }
+    try {
+      const out = await this.call<{ session: Session; driver: Driver }>('GET', '/api/auth/me', undefined, true)
+      this.keep(out.session, out.driver)
+      return out
+    } catch (e) {
+      // Offline or server trouble: carry on with the details saved at the last sign-in.
+      const driver = load<Driver | null>('session.driver', null)
+      if (e instanceof AuthError && e.code === 'network' && driver?.driverId === session.driverId) return { session, driver }
+      this.forget()
+      return null
+    }
+  }
+
+  async logout(): Promise<void> {
+    await this.call('POST', '/api/auth/logout', {}).catch(() => {})
+    this.forget()
+  }
+
+  async resetPin(employeeId: string, mobile: string, otpRequestId: string, newPin: string): Promise<void> {
+    if (!isValidPin(newPin)) throw new AuthError('invalid_pin')
+    await this.call('POST', '/api/auth/reset-pin', { employeeId, mobile, otpRequestId, newPin })
+  }
+
+  async updateName(_driverId: string, fullName: string): Promise<Driver> {
+    const { driver } = await this.call<{ driver: Driver }>('PATCH', '/api/auth/me', { fullName }, true)
+    save('session.driver', driver)
+    return driver
+  }
+
+  async changeMobile(_driverId: string, newMobile: string, otpRequestId: string): Promise<Driver> {
+    const { driver } = await this.call<{ driver: Driver }>('POST', '/api/auth/me/mobile', { newMobile, otpRequestId }, true)
+    save('session.driver', driver)
+    return driver
+  }
+}
+
+export const authService: AuthService = config.authMode === 'local' ? new LocalAuthService() : new ServerAuthService()

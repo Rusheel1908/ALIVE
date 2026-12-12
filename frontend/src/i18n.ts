@@ -34,6 +34,9 @@ const en = {
   err_not_found: 'No driver found with these details.',
   err_rejected: 'Your hospital rejected this registration.',
   err_generic: 'Something went wrong. Please try again.',
+  err_too_many_requests: 'Too many requests. Please wait a moment and try again.',
+  err_unauthorized: 'Your session has ended. Please sign in again.',
+  err_network: 'Cannot reach the ALIVE server. Check your connection and try again.',
 
   // login & registration
   login_title: 'Driver login',
@@ -341,6 +344,9 @@ const kn: Record<Key, string> = {
   err_not_found: 'ಈ ವಿವರಗಳೊಂದಿಗೆ ಯಾವುದೇ ಚಾಲಕರು ಕಂಡುಬಂದಿಲ್ಲ.',
   err_rejected: 'ನಿಮ್ಮ ಆಸ್ಪತ್ರೆ ಈ ನೋಂದಣಿಯನ್ನು ತಿರಸ್ಕರಿಸಿದೆ.',
   err_generic: 'ಏನೋ ತಪ್ಪಾಗಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+  err_too_many_requests: 'ಹಲವು ವಿನಂತಿಗಳು. ಸ್ವಲ್ಪ ಸಮಯ ಕಾಯಿರಿ ಮತ್ತು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+  err_unauthorized: 'ನಿಮ್ಮ ಸೆಷನ್ ಮುಗಿದಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಸೈನ್ ಇನ್ ಮಾಡಿ.',
+  err_network: 'ALIVE ಸರ್ವರ್ ತಲುಪಲು ಸಾಧ್ಯವಾಗುತ್ತಿಲ್ಲ. ನಿಮ್ಮ ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಿ.',
 
   login_title: 'ಚಾಲಕ ಲಾಗಿನ್',
   login_subtitle: 'ನೋಂದಾಯಿತ ಆಂಬ್ಯುಲೆನ್ಸ್ ಚಾಲಕರಿಗೆ ಮಾತ್ರ.',

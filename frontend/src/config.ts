@@ -12,6 +12,9 @@ export const config = {
   // ALIVE back end (Rusheel's server). Signal coordination events go here over Socket.IO.
   backendUrl: (env.VITE_BACKEND_URL as string | undefined) ?? 'http://localhost:4000',
 
+  // Driver accounts: 'server' uses the back end's login API; 'local' keeps accounts on this device (offline development).
+  authMode: ((env.VITE_AUTH_MODE as string | undefined) === 'local' ? 'local' : 'server') as 'local' | 'server',
+
   // Map tiles (OpenFreeMap, OpenStreetMap data). Day and night styles.
   mapStyleLight: (env.VITE_MAP_STYLE_LIGHT as string | undefined) ?? 'https://tiles.openfreemap.org/styles/liberty',
   mapStyleDark: (env.VITE_MAP_STYLE_DARK as string | undefined) ?? 'https://tiles.openfreemap.org/styles/dark',

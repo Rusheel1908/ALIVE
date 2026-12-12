@@ -55,10 +55,15 @@ def main() -> None:
     if OUT.exists():
         shutil.rmtree(OUT)
 
-    for cls in CLASSES:
+    present = [c for c in CLASSES if (RAW / c).exists() and images_in(RAW / c)]
+    missing = [c for c in CLASSES if c not in present]
+    if "ambulance" not in present or len(present) < 2:
+        raise SystemExit(f"Need photos in {RAW / 'ambulance'} and at least one other class")
+    if missing:
+        print(f"WARNING: no photos yet for {', '.join(missing)}; training without them")
+
+    for cls in present:
         files = images_in(RAW / cls)
-        if not files:
-            raise SystemExit(f"No images in {RAW / cls}")
 
         groups: dict[str, list[Path]] = defaultdict(list)
         for f in files:

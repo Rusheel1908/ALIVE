@@ -4,3 +4,4 @@ dist
 *.log
 data/*
 !data/demo-route.json
+!data/solar-blr.json

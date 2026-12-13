@@ -130,18 +130,17 @@ export function nextView(prev: DemoView, frame: DemoFrame): DemoView {
   return { frame, lastFix, wait }
 }
 
+/** The uncertainty circle: 20 m at full confidence, growing to 400 m as the confidence falls to 0. */
+export const uncertaintyM = (confidence: number) => 20 + 380 * (1 - Math.max(0, Math.min(1, confidence)))
+
 /**
- * Where the server would place the ambulance while the phone is offline: the last fix moved on
- * at the last measured speed. The uncertainty radius grows with the age of that fix.
- * ILLUSTRATIVE until the back end reports its own confidence (task R4): 20 m plus 4 m per
- * second since the last fix, at most 400 m.
+ * Where the server places the ambulance while the phone is offline: the demo engine's own
+ * estimate (the last GPS fix moved on at the last GPS speed) and its confidence in it, which
+ * falls with the age of that fix. Null while the phone is online.
  */
-export function predictedPosition(route: DemoRoute, view: DemoView): { lat: number; lng: number; radiusM: number } | null {
-  const { frame, lastFix } = view
-  if (!frame || frame.online || !lastFix) return null
-  const age = Math.max(0, frame.storyS - lastFix.storyS)
-  const [lat, lng] = pointAlongRoute(route, Math.min(route.route.distanceM, lastFix.alongM + lastFix.speedMps * age))
-  return { lat, lng, radiusM: Math.min(400, 20 + 4 * age) }
+export function predictedPosition(frame: DemoFrame | null): { lat: number; lng: number; radiusM: number; confidence: number; ageS: number } | null {
+  if (!frame || frame.online || !frame.estimate) return null
+  return { lat: frame.estimate.lat, lng: frame.estimate.lng, radiusM: uncertaintyM(frame.confidence), confidence: frame.confidence, ageS: frame.positionAgeS }
 }
 
 /** Story seconds as m:ss. */

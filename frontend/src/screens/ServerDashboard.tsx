@@ -1,14 +1,17 @@
 /**
  * Server dashboard (in the control room, ?control only; never in the driver app): signal health,
  * failure reports and per-signal timing figures for the demo. The live log stays where it was in
- * the control room, next to this. Everything here is SIMULATED, and the figures are worked out in
- * the browser from the demo frames and events (see services/dashboard.ts):
- *   signal health   illustrative until the back end has a signal network with heartbeats (R3)
- *   timing figures  calculated here, not Dr Darwin Brain's own outputs
+ * the control room, next to this. Everything here is SIMULATED, from the server's demo engine
+ * (see services/dashboard.ts):
+ *   signal health    the server's simulated controllers: last heartbeat and health
+ *   failure reports  neighbours reporting a signal silent, the server confirming it, the phone's link
+ *   signal network   the server's green plan, its LoRa relay and its confidence in the position
+ *   timing figures   worked out here from the frame, not Dr Darwin Brain's own outputs
  */
 import { useEffect, useMemo, useState } from 'react'
 import { Card, Chip } from '../components/ui'
-import { clock, type DemoRoute, type DemoStatus, type DemoView } from '../services/demo'
+import { clock, type DemoFrame, type DemoRoute, type DemoStatus, type DemoView } from '../services/demo'
+import { hasSignalNetwork } from '../services/signalMessages'
 import { darwinCalculations, failureReports, GREEN_LEAD_S, reporterLabel, REQUEST_LEAD_S, signalHealth, type Health, type ReceivedDemoEvent } from '../services/dashboard'
 
 type Props = {
@@ -39,6 +42,53 @@ function HealthDot({ health }: { health: Health }) {
   )
 }
 
+/** The server's green plan and LoRa relay, and how sure it is of the ambulance's position. */
+function SignalNetwork({ route, frame }: { route: DemoRoute | null; frame: DemoFrame | null }) {
+  const network = !!frame && hasSignalNetwork(frame.scenario)
+  const out = frame && route ? route.signals.filter((s) => !frame.plan.includes(s.id)).map((s) => s.id) : []
+  return (
+    <Card className="dash-network">
+      <div className="control-row">
+        <h2>Signal network</h2>
+        {network && out.length > 0 && <Chip tone="danger">Without {out.join(', ')}</Chip>}
+      </div>
+      {!frame ? (
+        <p className="muted">Start a scenario to see the green plan and the relay.</p>
+      ) : !network ? (
+        <p className="muted">Without ALIVE: no green plan and no LoRa relay.</p>
+      ) : (
+        <>
+          <p className="dash-sub">
+            <strong>Green plan</strong> {frame.plan.join(' → ')}
+          </p>
+          <span className="dash-sub muted">LoRa relay (the server alerts the first signal; each alerts the next)</span>
+          <ul className="dash-relay">
+            {frame.relay.map((h) => (
+              <li key={`${h.from}-${h.to}`}>
+                <Chip tone={h.via === 'lora' ? 'info' : 'neutral'}>
+                  {h.from === 'server' ? 'Server' : h.from} → {h.to}
+                  {h.distanceM !== null ? ` · ${h.distanceM} m` : ''}
+                </Chip>
+              </li>
+            ))}
+          </ul>
+          <div className="control-row">
+            <strong className="dash-sub">Position</strong>
+            <Chip tone={frame.online ? 'ok' : 'danger'}>{frame.online ? 'GPS' : 'Estimated (phone offline)'}</Chip>
+          </div>
+          <div className={`demo-confidence ${frame.confidence < 0.5 ? 'low' : ''}`} role="meter" aria-label="Confidence in the position" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frame.confidence * 100)}>
+            <span style={{ width: `${frame.confidence * 100}%` }} />
+          </div>
+          <span className="muted dash-sub">
+            Confidence {Math.round(frame.confidence * 100)}% · last GPS fix {frame.positionAgeS < 1 ? 'fresh' : `${Math.round(frame.positionAgeS)} s old`}
+            {frame.estimate ? ` · estimate ${Math.abs(Math.round(frame.estimate.distanceAlongM - frame.distanceAlongM))} m ${frame.estimate.distanceAlongM >= frame.distanceAlongM ? 'ahead of' : 'behind'} the real position` : ''}
+          </span>
+        </>
+      )}
+    </Card>
+  )
+}
+
 export function ServerDashboard({ route, status, view, events, frameReceivedAt }: Props) {
   // A wall clock for the lag check; ticks once a second.
   const [now, setNow] = useState(() => Date.now())
@@ -56,9 +106,9 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
       <Card className="dash-health">
         <div className="control-row">
           <h2>Signal health</h2>
-          <Chip tone="info">Illustrative</Chip>
+          <Chip tone="warn">Simulated controllers</Chip>
         </div>
-        <p className="muted dash-note">Illustrative until the signal network (R3): the server sends no signal heartbeats yet, so these are worked out from the demo frames. Demo signals only.</p>
+        <p className="muted dash-note">The server's view of the 5 simulated demo controllers: their heartbeats over LoRa and what their neighbours report. Demo signals only.</p>
         <div className="dash-table-wrap">
           <table className="dash-table">
             <thead>
@@ -100,16 +150,17 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
             <HealthDot health="healthy" /> · beating
           </span>
           <span>
-            <HealthDot health="waiting" /> · awaiting confirmation or lagging
+            <HealthDot health="waiting" /> · suspected, being checked, awaiting confirmation or lagging
           </span>
           <span>
-            <HealthDot health="fault" /> · no confirmation
-          </span>
+            <HealthDot health="fault" /> · confirmed failed or never confirmed</span>
           <span>
             <HealthDot health="unknown" /> · no demo or no ALIVE network
           </span>
         </div>
       </Card>
+
+      <SignalNetwork route={route} frame={status ? view.frame : null} />
 
       <Card className="dash-failures">
         <div className="control-row">
@@ -121,7 +172,7 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
             <li key={r.key}>
               <div className="control-row">
                 <strong>{r.what}</strong>
-                {r.signalId === null && <Chip tone={r.resolvedS === null ? 'danger' : 'ok'}>{r.resolvedS === null ? 'Open' : `Cleared ${clock(r.resolvedS)}`}</Chip>}
+                {r.clears && <Chip tone={r.resolvedS === null ? 'danger' : 'ok'}>{r.resolvedS === null ? 'Open' : `Cleared ${clock(r.resolvedS)}`}</Chip>}
               </div>
               <span className="muted dash-sub">
                 {r.storyS === null ? '' : `${clock(r.storyS)} story · `}received {wallTime(r.receivedAt)} · by {reporterLabel(r.reportedBy)}
@@ -139,14 +190,20 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
           <Chip tone="info">Calculated in the control room</Chip>
         </div>
         <p className="muted dash-note">
-          Calculated in the control room from the demo frame; Dr Darwin Brain's own figures will appear here once the back end sends them. Request due {REQUEST_LEAD_S} s and green {GREEN_LEAD_S} s
-          before the ambulance arrives (the demo engine's defaults).
+          Worked out from the server's demo frame: its position (or, offline, its estimate), its green plan and its LoRa relay. Not Dr Darwin Brain's own figures. Request due {REQUEST_LEAD_S} s and
+          green {GREEN_LEAD_S} s before the ambulance arrives (the demo engine's defaults).
         </p>
         {calc ? (
           <>
             <p className="dash-speed">
               Speed <strong>{Math.round(calc.speedMps * 3.6)} km/h</strong>{' '}
               <span className="muted">{calc.speedSource === 'measured' ? '(measured from the demo frames)' : '(planned average: route distance ÷ With ALIVE journey time)'}</span>
+              {calc.position === 'estimated' && (
+                <>
+                  {' '}
+                  · <Chip tone={calc.confidence >= 0.5 ? 'warn' : 'danger'}>Estimated position, confidence {Math.round(calc.confidence * 100)}%</Chip>
+                </>
+              )}
             </p>
             <div className="dash-table-wrap">
               <table className="dash-table">
@@ -169,6 +226,10 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
                       {r.passed ? (
                         <td colSpan={4} className="muted">
                           Passed
+                        </td>
+                      ) : !r.inPlan ? (
+                        <td colSpan={4} className="muted">
+                          Out of the green plan: no green asked
                         </td>
                       ) : (
                         <>

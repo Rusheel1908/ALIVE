@@ -2,10 +2,9 @@
  * Control room for the demo (open the app with ?control). Needs the server's admin key.
  * Shows the server's live log and the live trips, and has the network switch that cuts the
  * phones off from the server to show the signals carrying on over LoRa.
- * The presenter panel on top runs the simulated demo scenarios (see PresenterPanel); the demo
- * panel below it (see DemoPanel) shows the simulated signal network: controller health, the green
- * plan, the LoRa relay and position confidence. The server dashboard (see ServerDashboard) shows
- * signal health, failure reports and per-signal timing figures for the demo, with the live log alongside.
+ * The presenter panel on top runs the simulated demo scenarios (see PresenterPanel); the server
+ * dashboard below (see ServerDashboard) shows signal health, the signal network, failure reports
+ * and per-signal timing figures for the demo, with the live log alongside.
  * For the people running the demo, so it is in English only.
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -18,7 +17,6 @@ import { PresenterPanel, type DemoCommand } from './PresenterPanel'
 import { ServerDashboard } from './ServerDashboard'
 import { emptyView, fetchDemoRoute, fetchDemoScenarios, nextView, type DemoEvent, type DemoFrame, type DemoRoute, type DemoScenario, type DemoStatus, type DemoView } from '../services/demo'
 import type { ReceivedDemoEvent } from '../services/dashboard'
-import { DemoPanel } from './DemoPanel'
 
 type LogKind = 'system' | 'auth' | 'driver' | 'trip' | 'signal' | 'camera' | 'network'
 type LogEntry = { id: number; at: number; kind: LogKind; text: string; tripId?: string; signalId?: string; driverId?: string }
@@ -50,6 +48,21 @@ function signalTone(state: SignalState, verified: boolean): Tone {
   if (state === 'turning_green') return 'warn'
   if (state === 'priority_requested') return 'info'
   return 'neutral'
+}
+
+/** The server's reasons for refusing a demo command, for the presenter. */
+const refusal: Record<string, string> = {
+  demo_route_missing: 'The server has no demo route.',
+  no_demo: 'No scenario is running.',
+  finished: 'The scenario has finished. Reset or start one.',
+  no_alive_network: 'Without ALIVE has no ALIVE network to act on.',
+  already_failed: 'Signal 03 is already down.',
+  not_failed: 'Signal 03 is not down.',
+  already_passed: 'The ambulance is already past Signal 03.',
+  once_per_run: 'That works once per run. Reset to try again.',
+  already_offline: 'The phone is already offline.',
+  already_online: 'The phone is already online.',
+  bad_speed: 'That speed is not allowed.',
 }
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -164,28 +177,26 @@ export function ControlRoom() {
       if (!s?.connected) return resolve('Not connected to the server.')
       const done = (err: unknown, res?: { status?: DemoStatus | null; error?: string }) => {
         if (err) return resolve('The server did not answer.')
-        if (res?.error) return resolve(res.error === 'demo_route_missing' ? 'The server has no demo route.' : res.error)
         if (res && 'status' in res) setDemoStatus(res.status ?? null)
+        if (res?.error) return resolve(refusal[res.error] ?? res.error)
         resolve(null)
       }
-      if (c.cmd === 'start') {
+      const fresh = () => {
         setDemoView(emptyView)
         setDemoEvents([])
         setFrameReceivedAt(null)
-        s.timeout(5_000).emit('demo:start', { scenario: c.scenario, settings: { speed: c.speed } }, done)
-      } else s.timeout(5_000).emit(`demo:${c.cmd}`, done)
+      }
+      const emit = s.timeout(5_000)
+      if (c.cmd === 'start') {
+        fresh()
+        emit.emit('demo:start', { scenario: c.scenario, settings: { speed: c.speed } }, done)
+      } else if (c.cmd === 'reset') {
+        fresh()
+        emit.emit('demo:reset', done)
+      } else if (c.cmd === 'speed') emit.emit('demo:speed', c.speed, done)
+      else if (c.cmd === 'network') emit.emit('demo:network', c.online, done)
+      else emit.emit(`demo:${c.cmd}`, done)
     })
-
-  /** The demo panel's controls (reset and speed as well), on the same socket. */
-  const sendDemoPanel = (cmd: 'start' | 'pause' | 'resume' | 'reset' | 'stop' | 'speed', arg?: unknown) => {
-    const s = socket.current
-    if (!s?.connected) return
-    const done = (err: unknown, res?: { status?: DemoStatus | null }) => {
-      if (!err && res && 'status' in res) setDemoStatus(res.status ?? null)
-    }
-    if (cmd === 'start' || cmd === 'speed') s.timeout(5_000).emit(`demo:${cmd}`, arg, done)
-    else s.timeout(5_000).emit(`demo:${cmd}`, done)
-  }
 
   const shown = useMemo(() => (filter === 'all' ? log : log.filter((e) => e.kind === filter)), [log, filter])
 
@@ -232,8 +243,6 @@ export function ControlRoom() {
         events={demoEvents}
         send={sendDemo}
       />
-
-      <DemoPanel scenarios={scenarios} route={demoRoute} status={demoStatus} frame={demoView.frame} events={demoEvents} connected={status === 'connected'} send={sendDemoPanel} />
 
       <section className="dashboard" aria-labelledby="dashboard-title">
         <div className="control-row">

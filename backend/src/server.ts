@@ -251,6 +251,25 @@ export function createAliveServer(deps: {
         if (typeof ack === "function") ack({ status });
       });
     }
+    // Live demo commands: fail and restore the failed signal (Signal 03), the phone's internet
+    // off (false) and on (true), complete the trip now. Each acks with the status, or an error
+    // and the status when it does not apply right now.
+    const noDemo = { error: "no_demo", status: null };
+    socket.on("demo:fail", (ack?: unknown) => {
+      if (typeof ack === "function") ack(getDemoEngine()?.failSignal() ?? noDemo);
+    });
+    socket.on("demo:restore", (ack?: unknown) => {
+      if (typeof ack === "function") ack(getDemoEngine()?.restoreSignal() ?? noDemo);
+    });
+    socket.on("demo:network", (online: unknown, ack?: unknown) => {
+      const reply = typeof ack === "function" ? ack : () => {};
+      if (typeof online !== "boolean") return reply({ error: "bad_network", status: getDemoEngine()?.status() ?? null });
+      reply(getDemoEngine()?.setNetwork(online) ?? noDemo);
+    });
+    socket.on("demo:complete", (ack?: unknown) => {
+      const status = getDemoEngine()?.complete() ?? null;
+      if (typeof ack === "function") ack({ status });
+    });
     socket.on("demo:speed", (speed: unknown, ack?: unknown) => {
       const ok = typeof speed === "number" && Number.isFinite(speed) && speed > 0 && speed <= 10_000;
       const status = ok ? (getDemoEngine()?.setSpeed(speed) ?? null) : (getDemoEngine()?.status() ?? null);

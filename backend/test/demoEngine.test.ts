@@ -27,7 +27,7 @@ test("without ALIVE: 20 min, red wait at every signal", () => {
   assert.equal(p.events.at(-1)!.kind, "arrived");
 });
 
-test("with ALIVE: 6.5 min shown in 30 s, every signal green before the ambulance reaches it", () => {
+test("with ALIVE: 7 min shown in 30 s, every signal green before the ambulance reaches it", () => {
   const p = planScenario(route, "with-alive");
   assert.ok(near(p.durationS, route.timings.withAlive.journeyS));
   assert.ok(near(p.durationS / p.settings.speed, route.timings.withAlive.presentationS));
@@ -70,8 +70,8 @@ test("Signal 03 failure: S03 goes quiet, is confirmed out and replanned around b
 });
 
 test("Signal 03 failure confirmed too late: its green is asked, never confirmed, and a fault is raised", () => {
-  // S03's green is asked at 200 s; failing at 195 s, its first report reaches the server after that.
-  const p = planScenario(route, "signal-failure", { failAtS: 195 });
+  // S03's green is asked at 220 s; failing at 215 s, its first report reaches the server after that.
+  const p = planScenario(route, "signal-failure", { failAtS: 215 });
   const s03 = signalEvents(p.events, "S03");
   assert.equal(s03[0], "requested");
   assert.ok(s03.indexOf("fault") > 0 && s03.includes("out") && s03.includes("passed"));
@@ -127,13 +127,13 @@ test("engine: plays on a clock, emits events in order, pauses and resumes, finis
   // Only what is due at story time 0: the start, and S01's request (S01 is under a minute away).
   assert.deepEqual(of<DemoEvent>("demo:event").map((e) => [e.kind, e.atS]), [["start", 0], ["signal", 0]]);
 
-  now = 10_000; // 10 s of presentation at 13x: 130 s of story
+  now = 10_000; // 10 s of presentation at 14x: 140 s of story
   engine.tick();
-  assert.ok(near(engine.status()!.storyS, 130));
+  assert.ok(near(engine.status()!.storyS, 140));
   engine.pause();
   now = 60_000;
   engine.tick();
-  assert.ok(near(engine.status()!.storyS, 130), "paused");
+  assert.ok(near(engine.status()!.storyS, 140), "paused");
   assert.equal(engine.status()!.state, "paused");
   engine.resume();
   now = 80_000; // another 20 s: past the 30 s presentation
@@ -162,7 +162,7 @@ test("server: scenario list is public; the control room runs a scenario and rece
 
   const list = (await (await fetch(`${base}/api/demo/scenarios`)).json()) as { id: string; storyS: number; presentationS: number }[];
   assert.deepEqual(list.map((s) => s.id), ["without-alive", "with-alive", "signal-failure", "internet-loss"]);
-  assert.deepEqual(list.map((s) => s.storyS), [1200, 390, 510, 416]);
+  assert.deepEqual(list.map((s) => s.storyS), [1200, 420, 540, 448]);
   assert.equal(list[1].presentationS, 30);
 
   await new Promise((r) => room.once("connect", r));

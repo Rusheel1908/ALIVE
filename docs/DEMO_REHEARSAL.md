@@ -39,30 +39,51 @@ are illustrative.
 
 - [ ] Start the backend with an admin key: `ADMIN_KEY=<key> npm run dev` in `backend/`.
 - [ ] Open the frontend with `?control` (http://localhost:5173/?control) and enter the admin key.
-- [ ] The **Demo scenarios** card lists 4 scenarios. Each button starts one from the beginning.
-      **Pause**, **Resume**, **Reset** (same scenario from the start, clean state) and **Stop** work
-      at any time. **Speed** changes how fast story time runs, without changing what happens.
+- [ ] In the **Presenter** card, pick one of the 4 scenarios and press **Start**. **Pause**,
+      **Resume**, **Reset** (same scenario from the start, clean state) and **Stop** work at any time.
+      **Speed** (×0.5 to ×4) changes how fast story time runs, straight away and without changing
+      what happens.
 
-| Scenario | Journey (story time) | At the default 13× |
+| Scenario | Journey (story time) | At ×1 (14× story speed) |
 |---|---|---|
-| 01 Without ALIVE: red waits of 3, 4, 2, 3 and 2 min | 20 min | about 92 s |
-| 02 With ALIVE | 6 min 30 s | 30 s |
-| 03 Signal 03 failure | 8 min 30 s | about 39 s |
-| 04 Driver loses internet | 6 min 56 s | about 32 s |
+| 01 Without ALIVE: red waits of 3, 4, 2, 3 and 2 min | 20 min | about 86 s |
+| 02 With ALIVE | 7 min | 30 s |
+| 03 Signal 03 failure | 9 min | about 39 s |
+| 04 Driver loses internet | 7 min 28 s | about 32 s |
 
-Choose the speed for scenario 01 before starting it, or it runs for about 92 s.
+Scenario 01 runs for about 86 s at ×1: pick ×2 or ×4 for it if that is too long.
+
+The **Comparison** button shows Without ALIVE against With ALIVE full screen: 20 min against 7 min,
+13 min saved. Esc closes it.
+
+### Live controls
+
+In any ALIVE scenario (not Without ALIVE), these act on the running demo from that moment on.
+What has already happened stays as it was.
+
+- **Signal 03 fail** stops Signal 03's controller now. **Signal 03 restore** brings it back, and
+  it rejoins the plan only after its checks pass. Fail is refused once the ambulance is past
+  Signal 03.
+- **Net off** cuts the phone's internet now: the position becomes the server's estimate and its
+  confidence starts falling. **Net on** brings GPS back and recalculates the arrival times.
+- **Complete trip** ends the run now: everything still to come happens at once.
+
+Signal 03 fail and Net off work once per run. Press **Reset** to use them again. If a control does
+not apply at that moment, the panel says why.
 
 ### What the audience sees
 
-- **Signal 03 failure.** At 1:30, Signal 03's controller stops sending heartbeats (✕ on the strip).
+- **Signal 03 failure.** At 1:30, Signal 03's controller stops sending heartbeats: it goes quiet on
+  the map, and its last heartbeat ages in the dashboard's **Signal health** table.
   Signals 04 and 02 report it silent over LoRa, so it turns *Suspected*. About 15 s later it is
   confirmed *Out of plan*, Dr Darwin Brain is told, and the green plan and LoRa relay skip it
-  (S02 → S04). The ambulance stops at Signal 03 and crosses with caution. Signal 03 is back at
-  6:40, is *Checking* while it sends 3 heartbeats in a row heard by both neighbours, and only then
-  returns to the plan.
-- **Driver loses internet.** Between Signals 02 and 03 the phone goes offline. The dashed circle is
-  the estimated position, which runs ahead of the slower ambulance. Signal 03's green is still asked
-  over LoRa (confidence 98%). Confidence falls below 50% at 46 s, so Signal 04's green is *withheld*.
+  (S02 → S04) in the **Signal network** card. **Failure reports** show who reported it (S04, then
+  S02). The ambulance stops at Signal 03 and crosses with caution. Signal 03 is back at 7:00, is
+  *Checking* while it sends 3 heartbeats in a row heard by both neighbours, and only then returns
+  to the plan at 7:12. Its failure reports then show as cleared.
+- **Driver loses internet.** Between Signals 02 and 03 the phone goes offline. The faded marker is
+  the server's estimated position, which runs ahead of the slower ambulance, and its circle grows as
+  the confidence falls. Signal 03's green is still asked over LoRa (confidence 93%). Confidence falls below 50% at 46 s, so Signal 04's green is *withheld*.
   When the phone is back, the log shows how far off the estimate was (about 217 m) and the
   recalculated arrival times. Signal 04's green is then asked in time.
 

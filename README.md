@@ -163,3 +163,9 @@ lists every option with a note. The main ones are:
 | `EYE_URL` | Where Dr Darwin Eye runs (default `http://localhost:8000`) |
 | `BRAIN_URL` | Where Dr Darwin Brain runs. Empty: not used, the server times signals itself |
 | `SMS_PROVIDER` | `msg91` or `twilio` to send real OTPs. Empty: codes are shown on screen for development |
+
+---
+
+## Team
+
+Built by **Prajwal** and **Rusheel**, who split the work equally.

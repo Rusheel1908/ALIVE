@@ -2220,161 +2220,34 @@ p {
   width: auto;
   padding: 6px 10px;
 }
-/* demo panel (control room) */
-.demo-panel p {
-  margin: 0 0 8px;
-}
-.demo-panel h3 {
-  margin: 0 0 6px;
-  font-size: 0.95rem;
-  color: var(--heading);
-}
-.demo-scenarios,
-.demo-controls {
+/* Signal network card (server dashboard): green plan, LoRa relay and position confidence. */
+.dash-relay {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-.demo-speed {
-  display: flex;
-  align-items: center;
   gap: 6px;
+  margin: 4px 0 10px;
+  padding: 0;
+  list-style: none;
 }
-.demo-time {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-}
-.demo-progress,
 .demo-confidence {
   height: 6px;
-  margin-top: 10px;
+  margin: 6px 0 4px;
   border-radius: 3px;
   background: var(--border);
   overflow: hidden;
 }
-.demo-progress span,
 .demo-confidence span {
   display: block;
   height: 100%;
-  background: var(--accent);
-  transition: width 0.25s linear;
-}
-.demo-confidence span {
   background: var(--verified);
+  transition: width 0.25s linear;
 }
 .demo-confidence.low span {
   background: var(--emergency);
 }
-.demo-strip {
-  display: block;
-  width: 100%;
-  height: auto;
-  margin: 12px 0 4px;
-}
-.demo-road {
-  stroke: var(--border);
-  stroke-width: 10;
-  stroke-linecap: round;
-}
-.demo-road-done {
-  stroke: var(--grey);
-  stroke-width: 10;
-  stroke-linecap: round;
-  opacity: 0.5;
-}
-.demo-relay {
-  fill: none;
-  stroke: var(--champagne);
-  stroke-width: 2;
-  stroke-dasharray: 5 5;
-}
-.demo-end,
-.demo-sig text {
-  fill: var(--muted);
-  font-size: 15px;
-}
-.demo-sig circle {
-  fill: var(--grey);
-  stroke: var(--surface);
-  stroke-width: 3;
-}
-.demo-sig-requested circle {
-  fill: var(--amber);
-}
-.demo-sig-green circle {
-  fill: var(--verified);
-}
-.demo-sig-red circle,
-.demo-sig-fault circle,
-.demo-sig-out circle {
-  fill: var(--emergency);
-}
-.demo-sig-suspected circle,
-.demo-sig-checking circle,
-.demo-sig-withheld circle {
-  fill: var(--orange);
-}
-.demo-sig-restored circle {
-  fill: var(--champagne);
-}
-.demo-estimate {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 2.5;
-  stroke-dasharray: 4 3;
-}
-.demo-ambulance rect {
-  fill: var(--surface);
-  stroke: var(--emergency);
-  stroke-width: 2.5;
-}
-.demo-ambulance path {
-  stroke: var(--emergency);
-  stroke-width: 2.5;
-}
-.demo-ambulance {
-  transition: transform 0.25s linear;
-}
-.demo-detail {
-  display: grid;
-  grid-template-columns: 1.4fr 1fr;
-  gap: 20px;
-  margin-top: 8px;
-}
-.demo-signals {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.demo-signals li {
-  display: grid;
-  grid-template-columns: 36px 1fr auto auto;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-}
-.demo-plan {
-  margin-top: 8px;
-}
-.demo-events {
-  max-height: 260px;
-  margin-top: 12px;
-}
 @media (prefers-reduced-motion: reduce) {
-  .demo-ambulance,
-  .demo-progress span,
   .demo-confidence span {
     transition: none;
-  }
-}
-@media (max-width: 860px) {
-  .demo-detail {
-    grid-template-columns: 1fr;
-  }
-  .demo-signals li {
-    grid-template-columns: 36px 1fr;
   }
 }
 @media (max-width: 860px) {

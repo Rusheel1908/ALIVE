@@ -30,3 +30,41 @@ demo, run the backend with `npm run dev`.
 4. The ID `DEMO001` stays filled in and the cursor is back in the empty PIN field, ready for another attempt.
 5. Type PIN `1234`, tap **Sign in**. Audience sees the login succeed and the dashboard open for Demo Driver (Victoria Hospital).
 6. Recap: 2 failures, both with the same message, no hint about which part was wrong, and a normal sign-in right after.
+
+## Demo scenarios (control room)
+
+Everything in these scenarios is simulated on the shared demo route (Koramangala BDA Complex to
+Sagar Hospitals). The 5 signals are demo points: ALIVE is not connected to them, and the timings
+are illustrative.
+
+- [ ] Start the backend with an admin key: `ADMIN_KEY=<key> npm run dev` in `backend/`.
+- [ ] Open the frontend with `?control` (http://localhost:5173/?control) and enter the admin key.
+- [ ] The **Demo scenarios** card lists 4 scenarios. Each button starts one from the beginning.
+      **Pause**, **Resume**, **Reset** (same scenario from the start, clean state) and **Stop** work
+      at any time. **Speed** changes how fast story time runs, without changing what happens.
+
+| Scenario | Journey (story time) | At the default 13× |
+|---|---|---|
+| 01 Without ALIVE: red waits of 3, 4, 2, 3 and 2 min | 20 min | about 92 s |
+| 02 With ALIVE | 6 min 30 s | 30 s |
+| 03 Signal 03 failure | 8 min 30 s | about 39 s |
+| 04 Driver loses internet | 6 min 56 s | about 32 s |
+
+Choose the speed for scenario 01 before starting it, or it runs for about 92 s.
+
+### What the audience sees
+
+- **Signal 03 failure.** At 1:30, Signal 03's controller stops sending heartbeats (✕ on the strip).
+  Signals 04 and 02 report it silent over LoRa, so it turns *Suspected*. About 15 s later it is
+  confirmed *Out of plan*, Dr Darwin Brain is told, and the green plan and LoRa relay skip it
+  (S02 → S04). The ambulance stops at Signal 03 and crosses with caution. Signal 03 is back at
+  6:40, is *Checking* while it sends 3 heartbeats in a row heard by both neighbours, and only then
+  returns to the plan.
+- **Driver loses internet.** Between Signals 02 and 03 the phone goes offline. The dashed circle is
+  the estimated position, which runs ahead of the slower ambulance. Signal 03's green is still asked
+  over LoRa (confidence 98%). Confidence falls below 50% at 46 s, so Signal 04's green is *withheld*.
+  When the phone is back, the log shows how far off the estimate was (about 217 m) and the
+  recalculated arrival times. Signal 04's green is then asked in time.
+
+If `BRAIN_URL` is set, the real Dr Darwin Brain is also sent each replan. The demo does not wait for
+it and plays the same with or without it.

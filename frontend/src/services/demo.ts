@@ -6,7 +6,9 @@
 import { config } from '../config'
 
 export type ScenarioId = 'without-alive' | 'with-alive' | 'signal-failure' | 'internet-loss'
-export type DemoSignalState = 'normal' | 'red' | 'requested' | 'green' | 'fault' | 'passed' | 'restored'
+export type DemoSignalState = 'normal' | 'red' | 'requested' | 'green' | 'fault' | 'passed' | 'restored' | 'suspected' | 'out' | 'checking' | 'withheld'
+export type DemoHealth = 'ok' | 'suspected' | 'failed' | 'checking'
+export type DemoRelayHop = { from: string; to: string; via: Via; distanceM: number | null }
 export type Via = 'server' | 'lora'
 export type LatLngTuple = [number, number]
 
@@ -35,12 +37,35 @@ export type DemoFrame = {
   waitingAt: string | null
   online: boolean
   position: 'gps' | 'estimated'
+  /** Age of the last GPS fix, the confidence in the position (0 to 1), and the server's estimate while offline. */
+  positionAgeS: number
+  confidence: number
+  estimate: { distanceAlongM: number; lat: number; lng: number } | null
   signals: { id: string; state: DemoSignalState; via: Via | null }[]
+  /** The simulated controllers, the signals in the green plan and the relay that alerts them. */
+  controllers: { id: string; up: boolean; health: DemoHealth; lastHeartbeatS: number | null }[]
+  plan: string[]
+  relay: DemoRelayHop[]
   done: boolean
   simulated: true
 }
 
-export type DemoEvent = { atS: number; kind: 'start' | 'signal' | 'link' | 'arrived'; text: string; signalId?: string; state?: DemoSignalState; via?: Via; online?: boolean }
+export type DemoEvent = {
+  atS: number
+  kind: 'start' | 'signal' | 'link' | 'network' | 'brain' | 'position' | 'arrived'
+  text: string
+  signalId?: string
+  state?: DemoSignalState
+  via?: Via
+  online?: boolean
+  health?: DemoHealth
+  reporter?: string
+  plan?: string[]
+  relay?: DemoRelayHop[]
+  confidence?: number
+  errorM?: number
+  etas?: { signalId: string; etaS: number }[]
+}
 
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${config.backendUrl}${path}`)

@@ -2388,3 +2388,753 @@ p {
     grid-column: 1 / -1;
   }
 }
+
+/* ---------- presenter panel and demo map (?control) ---------- */
+.simulated-banner {
+  margin-bottom: 12px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: repeating-linear-gradient(135deg, var(--burgundy) 0 14px, var(--wine) 14px 28px);
+  color: var(--ivory);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+.presenter-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 340px) 1fr;
+  grid-template-areas:
+    'controls map'
+    'events events';
+  gap: 16px;
+  align-items: start;
+}
+.presenter-controls {
+  grid-area: controls;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.presenter-map-card {
+  grid-area: map;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.presenter-events {
+  grid-area: events;
+}
+.presenter-label {
+  margin-top: 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.presenter-summary {
+  margin: 0;
+  font-size: 0.88rem;
+}
+.presenter-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.presenter-buttons .btn {
+  flex: 1 1 auto;
+  min-height: 40px;
+  padding: 0 14px;
+}
+.presenter-error {
+  margin: 4px 0 0;
+  color: var(--chip-danger-fg);
+  font-weight: 600;
+}
+.presenter-map {
+  position: relative;
+  height: 440px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.presenter-map-empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+}
+.presenter-progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.presenter-progress span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--wine), var(--burgundy));
+  transition: width 0.25s linear;
+}
+.presenter-stats,
+.presenter-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  font-size: 0.9rem;
+}
+.presenter-stats strong {
+  font-variant-numeric: tabular-nums;
+}
+.presenter-legend .lg {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -1px;
+  border-radius: 50%;
+}
+.lg-amb {
+  background: var(--emergency);
+}
+.lg-pred {
+  background: var(--wine);
+  opacity: 0.45;
+}
+.lg-gps {
+  background: #2f6bff;
+}
+.lg-circle {
+  border: 1.5px dashed #c98a2b;
+  background: rgba(201, 138, 43, 0.15);
+}
+.presenter-event-list {
+  max-height: 260px;
+}
+
+.demo-map-sig {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px 3px 4px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  box-shadow: var(--shadow);
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--heading);
+}
+.demo-map-sig-light {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--grey);
+}
+.demo-map-sig[data-state='red'] .demo-map-sig-light,
+.demo-map-sig[data-state='fault'] .demo-map-sig-light {
+  background: var(--emergency);
+  box-shadow: 0 0 0 4px rgba(245, 34, 53, 0.25);
+}
+.demo-map-sig[data-state='fault'] {
+  border-color: var(--emergency);
+  animation: demo-fault 1s ease-in-out infinite;
+}
+.demo-map-sig[data-state='requested'] .demo-map-sig-light {
+  background: var(--amber);
+}
+.demo-map-sig[data-state='green'] .demo-map-sig-light {
+  background: var(--verified);
+  box-shadow: 0 0 0 4px rgba(32, 216, 121, 0.25);
+}
+.demo-map-sig[data-state='passed'] .demo-map-sig-light,
+.demo-map-sig[data-state='restored'] .demo-map-sig-light {
+  background: var(--champagne);
+}
+.demo-map-sig[data-state='out'] .demo-map-sig-light {
+  background: var(--emergency);
+}
+.demo-map-sig[data-state='suspected'] .demo-map-sig-light,
+.demo-map-sig[data-state='checking'] .demo-map-sig-light,
+.demo-map-sig[data-state='withheld'] .demo-map-sig-light {
+  background: var(--orange);
+}
+.demo-map-sig[data-via='lora'] {
+  border-style: dashed;
+}
+@keyframes demo-fault {
+  50% {
+    box-shadow: 0 0 0 6px rgba(245, 34, 53, 0.3);
+  }
+}
+.demo-predicted {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--wine);
+  opacity: 0.45;
+  border: 2px solid var(--ivory-soft);
+}
+.demo-last-gps {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #2f6bff;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 3px rgba(47, 107, 255, 0.3);
+}
+.demo-popup .maplibregl-popup-content {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--emergency);
+  color: #fff;
+  box-shadow: var(--shadow-lg);
+}
+.demo-popup .maplibregl-popup-tip {
+  border-top-color: var(--emergency) !important;
+  border-bottom-color: var(--emergency) !important;
+}
+.demo-red-pop {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+}
+.demo-red-pop span {
+  font-variant-numeric: tabular-nums;
+}
+/* Messages between demo signals (Demo 02): a small dot with a label, moved along the route by
+   signalPulses. Simulated; the heartbeats are illustrative. */
+.demo-msg {
+  --msg: var(--wine);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+.demo-msg[data-kind='heartbeat'] {
+  --msg: var(--champagne);
+}
+.demo-msg[data-kind='request'] {
+  --msg: var(--amber);
+}
+.demo-msg[data-kind='ack'] {
+  --msg: var(--verified);
+}
+.demo-msg[data-kind='passed'] {
+  --msg: var(--rose);
+}
+.demo-msg-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--msg);
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--msg) 35%, transparent);
+}
+.demo-msg[data-kind='heartbeat'] .demo-msg-dot {
+  width: 7px;
+  height: 7px;
+  border-width: 1.5px;
+}
+.demo-msg-label {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--msg) 70%, var(--border));
+  color: var(--heading);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: var(--shadow);
+}
+.demo-msg[data-kind='heartbeat'] .demo-msg-label {
+  color: var(--muted);
+  font-weight: 600;
+  box-shadow: none;
+}
+.lg-msg {
+  background: var(--amber);
+  box-shadow: 0 0 0 3px rgba(255, 179, 71, 0.3);
+}
+@media (max-width: 860px) {
+  .presenter-grid {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      'controls'
+      'map'
+      'events';
+  }
+  .presenter-map {
+    height: 320px;
+  }
+}
+
+/* ---------- server dashboard (?control) ----------
+   Signal health, failure reports and per-signal timing figures, with the live log alongside.
+   Simulated; signal health is illustrative until the back end has a signal network (R3). */
+.control-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+}
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.control-room .dashboard-title {
+  font-size: 1.2rem;
+}
+.dashboard-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.dash-note {
+  margin: 0 0 8px;
+  font-size: 0.86rem;
+}
+.dash-sub {
+  display: block;
+  font-size: 0.8rem;
+}
+.dash-table-wrap {
+  overflow-x: auto;
+}
+.dash-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.dash-table th {
+  text-align: left;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  padding: 4px 10px 6px 0;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.dash-table td {
+  padding: 7px 10px 7px 0;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.dash-table tr:last-child td {
+  border-bottom: 0;
+}
+.dash-name {
+  min-width: 120px;
+}
+.dash-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Health: green healthy, amber waiting or lagging, red fault, grey unknown. */
+.health {
+  --health: var(--grey);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.health[data-health='healthy'] {
+  --health: var(--verified);
+}
+.health[data-health='waiting'] {
+  --health: var(--amber);
+}
+.health[data-health='fault'] {
+  --health: var(--emergency);
+}
+.health-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--health);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--health) 25%, transparent);
+}
+.health[data-health='fault'] .health-dot {
+  animation: health-fault 1s ease-in-out infinite;
+}
+@keyframes health-fault {
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--health) 35%, transparent);
+  }
+}
+.dash-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 10px;
+  font-size: 0.8rem;
+}
+.dash-legend .health {
+  font-weight: 600;
+}
+.dash-report-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.dash-report-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.dash-report-list li:last-child {
+  border-bottom: 0;
+}
+/* The live log stays in view beside the dashboard while scrolling on a laptop screen. */
+.dashboard .control-log {
+  position: sticky;
+  top: 16px;
+}
+.dash-speed {
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+}
+@media (max-width: 860px) {
+  .control-grid {
+    grid-template-columns: 1fr;
+  }
+  .dashboard-pair {
+    grid-template-columns: 1fr;
+  }
+  .dashboard .control-log {
+    position: static;
+  }
+}
+
+/* ---------- comparison screen (?control) ----------
+   Without ALIVE vs With ALIVE, full screen for the audience. Illustrative timings, simulated.
+   Driving is plum and waiting is red, striped as well so the two never rely on colour alone
+   (checked for colour-blind separation in both themes). */
+.control-room {
+  --focus: var(--wine);
+  --compare-drive: #6d5a9c;
+  --compare-wait: #e0283a;
+  --compare-wait-ink: #fff;
+}
+[data-theme='dark'] .control-room {
+  --focus: var(--champagne);
+  --compare-drive: #9a86de;
+  --compare-wait: #ff5a68;
+  --compare-wait-ink: var(--burgundy-dark);
+}
+.compare-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow-y: auto;
+  background: var(--bg-grad);
+  background-color: var(--bg);
+  animation: fade 0.2s ease-out;
+}
+.compare {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.compare .simulated-banner {
+  margin: 0;
+}
+.compare-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.control-room .compare-header h2 {
+  font-size: clamp(1.4rem, 3vw, 2rem);
+  margin-bottom: 4px;
+}
+.compare-header .btn {
+  min-height: 44px;
+  flex: none;
+}
+.compare-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.compare-total {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 5px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.compare-total-without {
+  border-top-color: var(--compare-wait);
+}
+.compare-total-with {
+  border-top-color: var(--compare-drive);
+}
+.compare-total-saved {
+  border-top-color: var(--champagne);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--champagne) 16%, var(--surface)), var(--surface));
+}
+.compare-total-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.compare-total-value {
+  font-size: clamp(2.2rem, 6vw, 3.6rem);
+  font-weight: 800;
+  line-height: 1.05;
+  color: var(--heading);
+  font-variant-numeric: tabular-nums;
+}
+.compare-total .muted {
+  font-size: 0.9rem;
+}
+.compare-card {
+  padding: 18px 20px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.control-room .compare-card h3 {
+  font-size: 1.1rem;
+  margin-bottom: 8px;
+}
+.compare-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.compare-key {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+  border-radius: 4px;
+}
+.compare-timeline {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 14px 12px;
+  margin-top: 14px;
+}
+.compare-row-label {
+  font-weight: 700;
+  color: var(--heading);
+}
+.compare-row-time {
+  font-weight: 800;
+  color: var(--heading);
+  font-variant-numeric: tabular-nums;
+}
+.compare-bar {
+  position: relative;
+  height: 40px;
+}
+/* Segments sit on one time axis; a 2px surface edge keeps neighbours apart. */
+.compare-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--surface);
+  border-left: 2px solid var(--surface);
+  overflow: hidden;
+}
+.compare-seg:first-child {
+  border-left: 0;
+}
+.compare-seg-drive {
+  background: var(--compare-drive);
+}
+.compare-seg-wait {
+  background: repeating-linear-gradient(135deg, var(--compare-wait) 0 8px, color-mix(in srgb, var(--compare-wait) 82%, var(--surface)) 8px 12px);
+}
+.compare-seg-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--compare-wait-ink);
+  letter-spacing: 0.03em;
+}
+/* With ALIVE: where each signal is passed on a held green, with no wait. */
+.compare-tick {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--surface);
+}
+.compare-tick-label {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.compare-axis {
+  position: relative;
+  height: 18px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.compare-axis span {
+  position: absolute;
+  top: 3px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.compare-axis span:first-child {
+  transform: none;
+}
+.compare-table tfoot th,
+.compare-table tfoot td {
+  border-top: 1px solid var(--border);
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+.compare-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.compare-note {
+  font-size: 0.88rem;
+  text-align: center;
+}
+.presenter-compare {
+  min-height: 44px;
+}
+@media (max-width: 860px) {
+  .compare {
+    padding: 12px;
+  }
+  .compare-totals {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .compare-total {
+    padding: 14px 16px;
+  }
+  .compare-timeline {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+  .compare-row-label {
+    grid-column: 1 / -1;
+    margin-bottom: -8px;
+  }
+  .compare-timeline > span:empty {
+    display: none;
+  }
+}
+
+/* ---------- control room polish (presenter, demo map legend, dashboard, comparison) ---------- */
+/* A clear ring for keyboard users only; the inputs otherwise drop the outline. */
+.control-room :focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.control-room .input:focus-visible,
+.control-room .segmented button:focus-visible {
+  outline-offset: 1px;
+}
+.control-room h3 {
+  color: var(--heading);
+}
+.control-header,
+.control-room .control-row {
+  flex-wrap: wrap;
+}
+.control-room .chip {
+  white-space: nowrap;
+}
+.control-room .card {
+  border-radius: 18px;
+}
+.simulated-banner {
+  box-shadow: 0 4px 14px rgba(61, 16, 31, 0.25);
+  border: 1px solid color-mix(in srgb, var(--champagne) 45%, transparent);
+  font-size: 0.85rem;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+}
+.presenter-controls h2,
+.presenter-events h2 {
+  margin: 0;
+}
+.presenter-legend {
+  gap: 6px 8px;
+  font-size: 0.84rem;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.presenter-legend > span {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px 3px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+[data-theme='dark'] .presenter-progress span {
+  background: linear-gradient(90deg, var(--champagne), var(--amber));
+}
+[data-theme='dark'] .lg-pred,
+[data-theme='dark'] .demo-predicted {
+  background: var(--rose);
+}
+.dash-table th[scope='row'] {
+  font-size: 0.9rem;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+  border-bottom: 0;
+}
+@media (max-width: 860px) {
+  .control-room {
+    padding: 12px;
+    gap: 12px;
+  }
+  .presenter-buttons .btn {
+    flex: 1 1 calc(50% - 8px);
+  }
+  .presenter-stats {
+    gap: 6px 12px;
+  }
+}
+/* On a phone-width screen the With ALIVE signal labels would collide; the table lists them. */
+@media (max-width: 600px) {
+  .compare-tick-label {
+    display: none;
+  }
+}

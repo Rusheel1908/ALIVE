@@ -463,7 +463,7 @@ export function frameAt(plan: DemoPlan, storyS: number): DemoFrame {
   const online = link?.online ?? true;
   const off = plan.offline;
   const offline = !online && off !== null;
-  const positionAgeS = offline ? s - off.fromS : 0;
+  const positionAgeS = offline ? Math.max(0, s - off.fromS) : 0;
   let estimate: DemoFrame["estimate"] = null;
   if (offline) {
     const m = Math.min(plan.route.route.distanceM, off.fromM + off.speedMps * positionAgeS);
@@ -510,6 +510,8 @@ export type LiveResult = { status: DemoStatus | null } | { error: LiveRefusal; s
 
 /** A signal fails or comes back a moment after now, so its controller is plainly up or down at now. */
 const LIVE_LEAD_S = 0.01;
+/** Story seconds within which a live change's event counts as happening now. */
+const NOW_S = 1e-6;
 
 /**
  * Runs one scenario at a time on a simulated clock. emit("demo:frame", frame) on every tick and
@@ -629,13 +631,18 @@ export class DemoEngine {
     if (typeof c === "string") return { error: c, status: this.status() };
     this.liveOverrides = { ...this.liveOverrides, ...c };
     const next = planScenario(this.route, p.scenario, { ...this.startOverrides, ...this.liveOverrides });
+    // What has been sent stays as it was. From the new plan come only events not already sent,
+    // from now on: one due now (rounding can put it a hair either side) happens now, and an
+    // event the new plan would have put in the past (history rewritten) is left out.
+    const past = p.events.slice(0, this.nextEvent);
+    const sent = new Set(past.map((e) => JSON.stringify(e)));
+    const now = this.storyS;
+    const ahead = next.events.filter((e) => e.atS >= now - NOW_S && !sent.has(JSON.stringify(e))).map((e) => (e.atS <= now + NOW_S ? { ...e, atS: now } : e));
+    next.events = [...past, ...ahead];
     this.plan = next;
-    // Send what the change makes happen right now (the phone going offline), but nothing twice.
-    const sent = new Set(p.events.slice(0, this.nextEvent).map((e) => JSON.stringify(e)));
-    const i = next.events.findIndex((e) => e.atS > this.storyS);
-    this.nextEvent = i < 0 ? next.events.length : i;
-    for (const e of next.events.slice(0, this.nextEvent)) {
-      if (sent.has(JSON.stringify(e))) continue;
+    this.nextEvent = past.length;
+    while (this.nextEvent < next.events.length && next.events[this.nextEvent].atS <= now) {
+      const e = next.events[this.nextEvent++];
       this.emit("demo:event", e);
       this.opts.onEvent?.(e, next);
     }

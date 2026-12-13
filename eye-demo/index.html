@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dr Darwin Eye</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #2a313c; --text: #e6edf3; --muted: #8b949e;
+    --real: #2ea043; --fake: #e5484d; --warn: #d29922;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { padding: 20px 32px; display: flex; align-items: baseline; gap: 16px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 26px; letter-spacing: .5px; }
+  header span { color: var(--muted); font-size: 15px; }
+  header .offline { margin-left: auto; font-size: 13px; color: var(--muted); border: 1px solid var(--line);
+    padding: 4px 10px; border-radius: 999px; }
+  main { flex: 1; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap: 24px; padding: 24px 32px; min-height: 0; }
+
+  #drop { position: relative; border: 2px dashed var(--line); border-radius: 14px; background: var(--panel);
+    display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: pointer; min-height: 0; }
+  #drop.over { border-color: var(--text); }
+  #drop canvas { max-width: 100%; max-height: 100%; display: none; }
+  #drop.has-image { cursor: default; border-style: solid; }
+  #drop.has-image canvas { display: block; }
+  #drop.has-image .hint { display: none; }
+  .hint { text-align: center; color: var(--muted); font-size: 18px; line-height: 1.6; padding: 24px; }
+  .hint b { color: var(--text); font-size: 22px; display: block; margin-bottom: 6px; }
+  #scan { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(13,17,23,.55); font-size: 22px; font-weight: 600; }
+  #drop.busy #scan { display: flex; }
+
+  aside { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+  #verdict { border-radius: 14px; padding: 28px 24px; background: var(--panel); border: 1px solid var(--line); }
+  #verdict .big { font-size: 40px; font-weight: 800; line-height: 1.1; letter-spacing: .5px; }
+  #verdict .sub { margin-top: 10px; font-size: 17px; color: var(--muted); }
+  #verdict.real { background: rgba(46,160,67,.12); border-color: var(--real); }
+  #verdict.real .big { color: var(--real); }
+  #verdict.fake { background: rgba(229,72,77,.12); border-color: var(--fake); }
+  #verdict.fake .big { color: var(--fake); }
+  #verdict.none .big { color: var(--warn); }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+  .card h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-weight: 600; }
+  .meter { height: 14px; background: #0b0f14; border-radius: 999px; position: relative; overflow: hidden; }
+  .meter i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 999px; background: var(--muted); transition: width .5s; }
+  .meter .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .7; }
+  .row { display: flex; justify-content: space-between; margin-top: 8px; font-size: 14px; color: var(--muted); }
+  .row b { color: var(--text); font-variant-numeric: tabular-nums; }
+  ul { list-style: none; margin: 0; padding: 0; overflow: auto; }
+  li { display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+  li:first-child { border-top: 0; }
+  li .tag { font-weight: 600; }
+  button { font: inherit; font-size: 16px; padding: 12px 18px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--text); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Dr Darwin Eye</h1>
+  <span>Is it a real ambulance?</span>
+  <div class="offline">Runs on this laptop, no internet</div>
+</header>
+<main>
+  <div id="drop">
+    <div class="hint"><b>Drop a photo here</b>or click to choose a file, or paste with Ctrl+V</div>
+    <canvas id="canvas"></canvas>
+    <div id="scan">Checking…</div>
+  </div>
+  <aside>
+    <div id="verdict"><div class="big">Waiting for a photo</div><div class="sub">Any vehicle photo works: a real ambulance, a lookalike van, a car.</div></div>
+    <div class="card hidden" id="scoreCard">
+      <h2>Ambulance confidence</h2>
+      <div class="meter"><i id="bar"></i><span class="mark" id="mark"></span></div>
+      <div class="row"><span>Score</span><b id="score">–</b></div>
+      <div class="row"><span>Needed to confirm</span><b id="need">–</b></div>
+    </div>
+    <div class="card hidden" id="vehCard">
+      <h2>Vehicles seen</h2>
+      <ul id="vehicles"></ul>
+    </div>
+    <button id="again" class="hidden">Check another photo</button>
+  </aside>
+</main>
+<input type="file" id="file" accept="image/*" class="hidden">
+<script>
+const NAMES = { ambulance: 'Ambulance', force_traveller: 'Force Traveller van', eeco: 'Maruti Eeco van', other_vehicle: 'Other vehicle', no_vehicle: 'No vehicle' };
+const MAX_SIDE = 1600;
+const $ = id => document.getElementById(id);
+const drop = $('drop'), canvas = $('canvas'), ctx = canvas.getContext('2d'), file = $('file');
+let img = null;
+
+drop.addEventListener('click', () => { if (!drop.classList.contains('has-image')) file.click(); });
+$('again').addEventListener('click', reset);
+file.addEventListener('change', () => file.files[0] && load(file.files[0]));
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => {
+  e.preventDefault(); drop.classList.remove('over');
+  const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
+  if (f) load(f);
+});
+document.addEventListener('paste', e => {
+  const item = [...e.clipboardData.items].find(i => i.type.startsWith('image/'));
+  if (item) load(item.getAsFile());
+});
+
+function reset() {
+  drop.classList.remove('has-image', 'busy');
+  file.value = '';
+  setVerdict('', 'Waiting for a photo', 'Any vehicle photo works: a real ambulance, a lookalike van, a car.');
+  ['scoreCard', 'vehCard', 'again'].forEach(id => $(id).classList.add('hidden'));
+}
+
+function setVerdict(kind, big, sub) {
+  $('verdict').className = kind;
+  $('verdict').innerHTML = `<div class="big">${big}</div><div class="sub">${sub}</div>`;
+}
+
+// The browser decodes the photo (JPEG, PNG, WebP, AVIF...) and sends it on as a JPEG,
+// so the boxes the Eye returns line up with what is drawn here.
+async function load(f) {
+  const url = URL.createObjectURL(f);
+  img = new Image();
+  try {
+    await new Promise((ok, fail) => { img.onload = ok; img.onerror = fail; img.src = url; });
+  } catch {
+    setVerdict('none', 'Can\'t open that file', 'Try a JPEG or PNG photo.');
+    return;
+  }
+  const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  drop.classList.add('has-image', 'busy');
+  setVerdict('', 'Checking…', 'Dr Darwin Eye is looking at the photo.');
+  ['scoreCard', 'vehCard', 'again'].forEach(id => $(id).classList.add('hidden'));
+
+  const jpeg = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.92));
+  const form = new FormData();
+  form.append('image', jpeg, 'photo.jpg');
+  try {
+    const res = await fetch('/check', { method: 'POST', body: form });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.detail || res.statusText);
+    show(body);
+  } catch (e) {
+    setVerdict('none', 'Check failed', String(e.message || e));
+  } finally {
+    drop.classList.remove('busy');
+    $('again').classList.remove('hidden');
+  }
+}
+
+function pct(x) { return Math.round(x * 100) + '%'; }
+
+function show(r) {
+  const conf = r.confidence, need = r.threshold;
+  if (r.ambulance) {
+    setVerdict('real', 'AMBULANCE DETECTED', `Real ambulance, ${pct(conf)} sure.`);
+  } else if (r.label === 'no_vehicle') {
+    setVerdict('fake', 'FAKE', 'No vehicle found in this photo.');
+  } else if (r.label === 'ambulance') {
+    setVerdict('fake', 'FAKE', `Looks a bit like an ambulance, but only ${pct(conf)} sure. Needs ${pct(need)}.`);
+  } else {
+    setVerdict('fake', 'FAKE', `Not an ambulance: this is a ${NAMES[r.label] || r.label}.`);
+  }
+
+  $('scoreCard').classList.remove('hidden');
+  $('bar').style.width = pct(conf);
+  $('bar').style.background = r.ambulance ? 'var(--real)' : 'var(--fake)';
+  $('mark').style.left = pct(need);
+  $('score').textContent = pct(conf);
+  $('need').textContent = pct(need);
+
+  // boxes on the photo
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const lw = Math.max(3, canvas.width / 250), fs = Math.max(16, canvas.width / 45);
+  ctx.font = `600 ${fs}px system-ui, sans-serif`;
+  const list = $('vehicles');
+  list.innerHTML = '';
+  for (const v of r.vehicles) {
+    const isAmb = v.label === 'ambulance';
+    const color = isAmb && r.ambulance ? '#2ea043' : isAmb ? '#d29922' : '#e5484d';
+    const [x1, y1, x2, y2] = v.box;
+    ctx.lineWidth = lw; ctx.strokeStyle = color;
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const text = `${NAMES[v.label] || v.label} ${pct(v.confidence)}`;
+    const tw = ctx.measureText(text).width + 12, th = fs + 10;
+    const ty = y1 - th >= 0 ? y1 - th : y1;
+    ctx.fillStyle = color; ctx.fillRect(x1, ty, tw, th);
+    ctx.fillStyle = '#fff'; ctx.fillText(text, x1 + 6, ty + fs);
+
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="tag" style="color:${color}">${NAMES[v.label] || v.label}</span><span>ambulance ${pct(v.ambulance_score)}</span>`;
+    list.appendChild(li);
+  }
+  $('vehCard').classList.toggle('hidden', r.vehicles.length === 0);
+}
+</script>
+</body>
+</html>

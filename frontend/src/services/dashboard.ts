@@ -1,19 +1,18 @@
 /**
  * The server dashboard in the control room (?control only): signal health, failure reports and
- * per-signal timing figures. All of it is worked out in the browser from the demo route, the
- * demo frames and the demo events the server already sends. Everything here is SIMULATED: demo
- * signals on a demo route, never real signal control.
+ * per-signal timing figures, from what the server's demo engine reports. Everything here is
+ * SIMULATED: demo signals on a demo route, never real signal control.
  *
- * Signal health is ILLUSTRATIVE until the signal network (task R3): the back end sends no signal
- * heartbeats yet, so signalHealth makes them up from the demo frames (a signal "beats" with every
- * frame, and a faulty one stops from its fault event onward). Once real heartbeats arrive, give
- * signalHealth that data instead; the table only reads SignalHealthRow.
+ * Signal health is the server's view of its simulated controllers (each frame's controllers:
+ * last heartbeat and health), and the failure reports are its signal network's events: a
+ * neighbour reporting a signal silent, the server confirming it, and the phone's link.
  *
- * The timing figures are calculated here, not by Dr Darwin Brain. When the back end forwards the
- * Brain's own ETAs (backend/src/brain.ts, BrainEta), show those in place of darwinCalculations.
+ * The timing figures are worked out here from the frame (the server's position or, offline, its
+ * estimate, its green plan and its relay), not taken from Dr Darwin Brain. When the back end
+ * forwards the Brain's own ETAs (backend/src/brain.ts, BrainEta), show those instead.
  */
 import { hasSignalNetwork } from './signalMessages'
-import type { DemoEvent, DemoRoute, DemoSignalState, DemoStatus, DemoView, Via } from './demo'
+import type { DemoEvent, DemoHealth, DemoRoute, DemoSignalState, DemoStatus, DemoView, Via } from './demo'
 
 /** A demo event and the wall-clock time the control room received it. */
 export type ReceivedDemoEvent = DemoEvent & { receivedAt: number }
@@ -37,6 +36,14 @@ export type SignalHealthRow = {
 /** Frames come about every 250 ms; none for this long (wall clock) while the demo runs counts as lagging. */
 export const LAG_MS = 2_000
 
+const healthNote: Record<DemoHealth, string> = {
+  ok: '',
+  suspected: 'Neighbours report it silent; not confirmed yet',
+  failed: 'Confirmed failed: out of the green plan',
+  checking: 'Heard again: being checked before it rejoins the plan',
+}
+const healthOf: Record<DemoHealth, Health> = { ok: 'healthy', suspected: 'waiting', checking: 'waiting', failed: 'fault' }
+
 const healthyNote: Partial<Record<DemoSignalState, string>> = {
   green: 'Holding green for the ambulance',
   passed: 'Ambulance through',
@@ -44,8 +51,9 @@ const healthyNote: Partial<Record<DemoSignalState, string>> = {
 }
 
 /**
- * ILLUSTRATIVE until the signal network (R3), see the note at the top. Pure: the same inputs
- * always give the same rows. events are newest first; frameReceivedAt and now are wall-clock ms.
+ * The server's view of each signal: its controller's last heartbeat and health from the latest
+ * frame, a green that was never confirmed, and a lagging feed. Pure: the same inputs always give
+ * the same rows. events are newest first; frameReceivedAt and now are wall-clock ms.
  */
 export function signalHealth(route: DemoRoute, status: DemoStatus | null, view: DemoView, events: DemoEvent[], frameReceivedAt: number | null, now: number): SignalHealthRow[] {
   const frame = view.frame
@@ -54,10 +62,14 @@ export function signalHealth(route: DemoRoute, status: DemoStatus | null, view: 
     if (!status || !frame) return { ...base, online: null, lastHeartbeatS: null, health: 'unknown', note: 'No demo running' }
     if (!hasSignalNetwork(frame.scenario)) return { ...base, online: null, lastHeartbeatS: null, health: 'unknown', note: 'No ALIVE network in this scenario' }
     const state = frame.signals.find((s) => s.id === sig.id)?.state ?? 'normal'
-    // A signal that never confirmed stops beating at its fault and stays red for the rest of the run.
-    const faultAtS = events.find((e) => e.kind === 'signal' && e.signalId === sig.id && e.state === 'fault')?.atS ?? (state === 'fault' ? frame.storyS : null)
-    if (faultAtS !== null) return { ...base, online: false, lastHeartbeatS: faultAtS, health: 'fault', note: 'No confirmation; stopped answering' }
-    const beat = { ...base, online: true, lastHeartbeatS: frame.storyS }
+    const c = frame.controllers.find((x) => x.id === sig.id)
+    const lastHeartbeatS = c?.lastHeartbeatS ?? null
+    const h = c?.health ?? 'ok'
+    // Online as far as the server knows: until it confirms a failure, a quiet controller still counts.
+    const beat = { ...base, online: h !== 'failed', lastHeartbeatS }
+    if (h !== 'ok') return { ...beat, health: healthOf[h], note: healthNote[h] }
+    // A green that was never confirmed stays a fault for the rest of the run.
+    if (state === 'fault' || events.some((e) => e.kind === 'signal' && e.signalId === sig.id && e.state === 'fault')) return { ...beat, health: 'fault', note: 'Green asked, never confirmed' }
     if (state === 'requested') return { ...beat, health: 'waiting', note: 'Green requested, no confirmation yet' }
     const lagMs = status.state === 'running' && frameReceivedAt !== null ? now - frameReceivedAt : 0
     if (lagMs > LAG_MS) return { ...beat, health: 'waiting', note: `Lagging: no update for ${Math.round(lagMs / 1000)} s` }
@@ -67,10 +79,7 @@ export function signalHealth(route: DemoRoute, status: DemoStatus | null, view: 
 
 // ---------- failure reports ----------
 
-/**
- * Who raised a report. Today always the server (its demo engine). From R3 the neighbouring
- * signals will report too, e.g. S02 and S04 reporting that S03 stopped answering.
- */
+/** Who raised a report: the server, or a neighbouring signal (S02 reporting S03 silent over LoRa). */
 export type Reporter = { kind: 'server' } | { kind: 'signal'; signalId: string }
 
 export type FailureReport = {
@@ -84,34 +93,39 @@ export type FailureReport = {
   what: string
   detail: string
   reportedBy: Reporter
-  /** Story seconds when it cleared (link back), or null while it stands. */
+  /** Whether it can clear (a silent signal heard again, the link back), and when it did (null while it stands). */
+  clears: boolean
   resolvedS: number | null
 }
 
 export const reporterLabel = (r: Reporter) => (r.kind === 'server' ? 'ALIVE server (demo engine)' : `Signal ${r.signalId}`)
 
-/** Failure reports from the demo's fault and link-lost events, newest first (events are newest first too). */
+/**
+ * Failure reports, newest first (events are newest first too): a neighbour reporting a signal
+ * silent, the server confirming it failed, a green never confirmed, and the phone losing its
+ * internet. A signal's reports clear when it is heard again or back in the plan, the phone's when it is back online.
+ */
 export function failureReports(events: ReceivedDemoEvent[]): FailureReport[] {
   const out: FailureReport[] = []
   const oldestFirst = [...events].reverse()
+  const clear = (signalId: string | null, atS: number) => {
+    for (const r of out) if (r.clears && r.signalId === signalId && r.resolvedS === null) r.resolvedS = atS
+  }
   oldestFirst.forEach((e, i) => {
-    const key = `${e.atS}-${i}`
-    if (e.kind === 'signal' && e.state === 'fault' && e.signalId) {
-      out.push({
-        key,
-        storyS: e.atS,
-        receivedAt: e.receivedAt,
-        signalId: e.signalId,
-        what: `${e.signalId}: no confirmation of the green`,
-        detail: e.text,
-        reportedBy: { kind: 'server' },
-        resolvedS: null,
-      })
+    const base = { key: `${e.atS}-${i}`, storyS: e.atS, receivedAt: e.receivedAt, detail: e.text, resolvedS: null }
+    if (e.kind === 'network' && e.signalId && e.reporter) {
+      if (e.state === 'normal') return clear(e.signalId, e.atS) // heard again before it was confirmed: a false alarm
+      out.push({ ...base, signalId: e.signalId, what: `${e.signalId} silent`, reportedBy: { kind: 'signal', signalId: e.reporter }, clears: true })
+    } else if (e.kind === 'network' && e.signalId && e.state === 'out') {
+      out.push({ ...base, signalId: e.signalId, what: `${e.signalId} confirmed failed`, reportedBy: { kind: 'server' }, clears: true })
+    } else if (e.kind === 'network' && e.signalId && e.state === 'restored') {
+      clear(e.signalId, e.atS)
+    } else if (e.kind === 'signal' && e.state === 'fault' && e.signalId) {
+      out.push({ ...base, signalId: e.signalId, what: `${e.signalId}: no confirmation of the green`, reportedBy: { kind: 'server' }, clears: false })
     } else if (e.kind === 'link' && e.online === false) {
-      out.push({ key, storyS: e.atS, receivedAt: e.receivedAt, signalId: null, what: 'Phone lost its internet', detail: e.text, reportedBy: { kind: 'server' }, resolvedS: null })
+      out.push({ ...base, signalId: null, what: 'Phone lost its internet', reportedBy: { kind: 'server' }, clears: true })
     } else if (e.kind === 'link' && e.online) {
-      const open = out.findLast((r) => r.signalId === null && r.resolvedS === null)
-      if (open) open.resolvedS = e.atS
+      clear(null, e.atS)
     }
   })
   return out.reverse()
@@ -143,13 +157,18 @@ export type DarwinRow = {
   greenInS: number | null
   /** How the signal is or would be reached, null when the scenario has no ALIVE network. */
   via: Via | null
-  /** true when via is what would be used next (from the phone's link), not what the server used. */
+  /** true when via is what would be used next (from the server's relay), not what the server used. */
   viaPlanned: boolean
+  /** false when the server has taken the signal out of its green plan (failed). */
+  inPlan: boolean
 }
 
-export type DarwinCalc = { speedMps: number; speedSource: 'measured' | 'planned'; rows: DarwinRow[] }
+export type DarwinCalc = { speedMps: number; speedSource: 'measured' | 'planned'; position: 'gps' | 'estimated'; confidence: number; rows: DarwinRow[] }
 
-/** Per-signal distance, ETA, request timing and route, from the latest demo frame. Pure. */
+/**
+ * Per-signal distance, ETA, request timing and route, from the latest demo frame: from the
+ * server's position, or its estimate while the phone is offline, as the server itself works. Pure.
+ */
 export function darwinCalculations(route: DemoRoute, view: DemoView): DarwinCalc | null {
   const frame = view.frame
   if (!frame) return null
@@ -158,13 +177,15 @@ export function darwinCalculations(route: DemoRoute, view: DemoView): DarwinCalc
   const speedSource = measured > MIN_SPEED_MPS ? 'measured' : 'planned'
   const speedMps = speedSource === 'measured' ? measured : planned
   const network = hasSignalNetwork(frame.scenario)
+  const atM = !frame.online && frame.estimate ? frame.estimate.distanceAlongM : frame.distanceAlongM
   const rows = route.signals.map((sig): DarwinRow => {
     const s = frame.signals.find((x) => x.id === sig.id)
     const state = s?.state ?? 'normal'
-    const left = sig.distanceAlongM - frame.distanceAlongM
+    const left = sig.distanceAlongM - atM
     const passed = state === 'passed' || state === 'restored' || left < 0
     const etaS = passed ? null : Math.max(0, left) / speedMps
-    const via = !network ? null : (s?.via ?? (frame.online ? 'server' : 'lora'))
+    const hop = frame.relay.find((h) => h.to === sig.id)
+    const via = !network ? null : (s?.via ?? (frame.online ? (hop?.via ?? 'server') : 'lora'))
     return {
       id: sig.id,
       name: sig.name,
@@ -176,7 +197,8 @@ export function darwinCalculations(route: DemoRoute, view: DemoView): DarwinCalc
       greenInS: etaS === null ? null : etaS - GREEN_LEAD_S,
       via,
       viaPlanned: network && !s?.via,
+      inPlan: !network || frame.plan.includes(sig.id),
     }
   })
-  return { speedMps, speedSource, rows }
+  return { speedMps, speedSource, position: frame.position, confidence: frame.confidence, rows }
 }

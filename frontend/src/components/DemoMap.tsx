@@ -1,7 +1,7 @@
 /**
  * The demo map in the control room: the demo route, its 5 demo signals, the ambulance, and while
- * the phone is offline a faded predicted position with its uncertainty circle and the last GPS
- * fix. A red signal the ambulance is stopped at gets a popup with its countdown (Demo 01), and
+ * the phone is offline the server's estimated position with an uncertainty circle (sized by
+ * the server's confidence in it) and the last GPS fix. A red signal the ambulance is stopped at gets a popup with its countdown (Demo 01), and
  * small pulses show the messages between the signals (Demo 02, see signalPulses).
  * Everything on it is simulated.
  */
@@ -13,7 +13,7 @@ import { ambulanceElement } from './ambulanceMarker'
 import { useSignalPulses } from './signalPulses'
 import { clock, type DemoEvent, type DemoFrame, type DemoRoute, type DemoSignalState, type DemoStatus } from '../services/demo'
 
-export type Predicted = { lat: number; lng: number; radiusM: number }
+export type Predicted = { lat: number; lng: number; radiusM: number; confidence: number; ageS: number }
 export type RedTimer = { signalId: string; leftS: number; totalS: number }
 
 type Props = {
@@ -91,8 +91,8 @@ export function DemoMap({ theme, route, frame, predicted, lastGps, redTimer, sta
     latest.current = { predicted }
   })
 
-  // Messages between the signals (Demo 02): simulated, heartbeats illustrative.
-  useSignalPulses({ mapRef, route, scenario: status?.scenario ?? null, state: status?.state ?? null, events, ambulanceM: frame?.distanceAlongM ?? 0 })
+  // Messages between the signals (Demo 02): simulated, from the server's demo signal network.
+  useSignalPulses({ mapRef, route, scenario: status?.scenario ?? null, state: status?.state ?? null, events, frame })
 
   const drawCircle = () => {
     const src = mapRef.current?.getSource(CIRCLE) as GeoJSONSource | undefined
@@ -165,7 +165,7 @@ export function DemoMap({ theme, route, frame, predicted, lastGps, redTimer, sta
     if (predicted) {
       if (!m.predicted) m.predicted = new Marker({ element: dot('demo-predicted', 'Predicted position (estimated)') }).setLngLat([predicted.lng, predicted.lat]).addTo(map)
       else m.predicted.setLngLat([predicted.lng, predicted.lat])
-      m.predicted.getElement().title = `Predicted position, within about ${Math.round(predicted.radiusM)} m`
+      m.predicted.getElement().title = `Estimated position: confidence ${Math.round(predicted.confidence * 100)}%, last GPS fix ${Math.round(predicted.ageS)} s old`
     } else {
       m.predicted?.remove()
       m.predicted = undefined

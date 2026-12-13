@@ -2603,7 +2603,7 @@ p {
   font-variant-numeric: tabular-nums;
 }
 /* Messages between demo signals (Demo 02): a small dot with a label, moved along the route by
-   signalPulses. Simulated; the heartbeats are illustrative. */
+   signalPulses. Simulated, from the server's demo signal network. */
 .demo-msg {
   --msg: var(--wine);
   display: flex;
@@ -2673,7 +2673,7 @@ p {
 
 /* ---------- server dashboard (?control) ----------
    Signal health, failure reports and per-signal timing figures, with the live log alongside.
-   Simulated; signal health is illustrative until the back end has a signal network (R3). */
+   Simulated, from the server's demo signal network. */
 .control-grid {
   grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
 }

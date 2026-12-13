@@ -80,6 +80,13 @@ export type DemoSettings = NetworkSettings & {
   confidenceZeroS: number;
   /** No new green is requested below this confidence (0 to 1). */
   minConfidence: number;
+  /**
+   * Signal failure and internet loss in an ALIVE scenario that is not theirs: set by the
+   * control room's live commands (DemoEngine.failSignal, setNetwork). Unset: only in the
+   * signal-failure and internet-loss scenarios.
+   */
+  failure?: boolean;
+  internetLoss?: boolean;
 };
 
 export type Leg =
@@ -225,15 +232,17 @@ export function planScenario(route: DemoRoute, scenario: ScenarioId, overrides: 
   const signals = route.signals;
   const t = route.timings;
   const alive = scenario !== "without-alive";
+  const failing = alive && (settings.failure ?? scenario === "signal-failure");
+  const losing = alive && (settings.internetLoss ?? scenario === "internet-loss");
 
   // Where the ambulance waits, and its driving speed. Without ALIVE it waits at every signal;
   // with ALIVE only at a signal that failed. While the phone is offline it is slower than its
   // last GPS speed, so the estimate drifts ahead of it.
   const waits = new Map<string, number>();
   if (!alive) for (const s of signals) waits.set(s.id, t.withoutAlive.waitsS[s.id] ?? 0);
-  if (scenario === "signal-failure") waits.set(settings.failedSignalId, settings.failureWaitS);
+  if (failing) waits.set(settings.failedSignalId, settings.failureWaitS);
   const speedMps = D / (alive ? t.withAlive.journeyS : t.withoutAlive.driveS);
-  const slow = scenario === "internet-loss" && settings.offlineFromM < settings.offlineToM ? [settings.offlineFromM, settings.offlineToM] : null;
+  const slow = losing && settings.offlineFromM < settings.offlineToM ? [settings.offlineFromM, settings.offlineToM] : null;
   const speedAt = (m: number) => (slow && m >= slow[0] && m < slow[1] ? speedMps * settings.offlineSpeedFactor : speedMps);
 
   const legs: Leg[] = [];
@@ -287,7 +296,7 @@ export function planScenario(route: DemoRoute, scenario: ScenarioId, overrides: 
 
   // Signal 03 failure: the signal network decides when the failure is confirmed and when it is back.
   let failedAtS: number | null = null;
-  if (scenario === "signal-failure") {
+  if (failing) {
     plan.fault = { signalId: settings.failedSignalId, downAtS: settings.failAtS, upAtS: settings.recoverAtS >= 0 ? settings.recoverAtS : null };
     const near = (id: string, s: number) => {
       const a = arriveS.get(id);
@@ -300,7 +309,7 @@ export function planScenario(route: DemoRoute, scenario: ScenarioId, overrides: 
   }
 
   // Driver loses internet: the estimate runs on from the last GPS fix at the last GPS speed.
-  if (scenario === "internet-loss" && settings.offlineFromM < settings.offlineToM) {
+  if (slow) {
     plan.offline = { fromS: timeAtDistance(plan, settings.offlineFromM), toS: timeAtDistance(plan, settings.offlineToM), fromM: settings.offlineFromM, speedMps };
   }
   const off = plan.offline;
@@ -313,6 +322,9 @@ export function planScenario(route: DemoRoute, scenario: ScenarioId, overrides: 
     if (lowS < off.toS) {
       events.push({ atS: lowS, kind: "position", confidence: settings.minConfidence, text: `position confidence below ${pct(settings.minConfidence)} (last GPS fix ${Math.round(lowS - off.fromS)} s old): no new greens until GPS is back` });
     }
+  }
+  // Back online before the hospital (a live "net off" with no "net on" stays offline to the end).
+  if (off && settings.offlineToM < D) {
     events.push({ atS: off.toS, kind: "link", online: true, text: "phone back online: the app sends the events it kept, GPS position again" });
     const predictedM = Math.min(D, off.fromM + off.speedMps * (off.toS - off.fromS));
     const actualM = settings.offlineToM;
@@ -347,7 +359,7 @@ export function planScenario(route: DemoRoute, scenario: ScenarioId, overrides: 
     }
     const reqS = at(arrive - settings.requestLeadS);
 
-    if (scenario === "signal-failure" && s.id === settings.failedSignalId) {
+    if (failing && s.id === settings.failedSignalId) {
       if (failedAtS !== null && failedAtS <= reqS) {
         // Known to be out before its green was due: nothing is asked of it.
         sig(reqS, "out", "out of the green plan, no green asked; driver warned to stop and cross with caution");
@@ -482,6 +494,23 @@ export function frameAt(plan: DemoPlan, storyS: number): DemoFrame {
 
 export type DemoStatus = { scenario: ScenarioId; state: "running" | "paused" | "done"; storyS: number; durationS: number; presentationS: number; speed: number };
 
+/** Why a live command was refused (the control room shows it). */
+export type LiveRefusal =
+  | "no_demo" // nothing running
+  | "finished" // the scenario has already finished
+  | "no_alive_network" // without ALIVE there is no signal network or app to act on
+  | "already_failed" // the signal is already down
+  | "not_failed" // nothing to restore
+  | "already_passed" // the ambulance is past the signal, so its failure changes nothing
+  | "once_per_run" // one failure / one connection loss per run; Reset to try again
+  | "already_offline"
+  | "already_online";
+
+export type LiveResult = { status: DemoStatus | null } | { error: LiveRefusal; status: DemoStatus | null };
+
+/** A signal fails or comes back a moment after now, so its controller is plainly up or down at now. */
+const LIVE_LEAD_S = 0.01;
+
 /**
  * Runs one scenario at a time on a simulated clock. emit("demo:frame", frame) on every tick and
  * emit("demo:event", event) as each planned event comes due; emit("demo:status", status) on
@@ -489,6 +518,9 @@ export type DemoStatus = { scenario: ScenarioId; state: "running" | "paused" | "
  */
 export class DemoEngine {
   private plan: DemoPlan | null = null;
+  /** The settings the scenario was started with (reset goes back to them), and the live changes since. */
+  private startOverrides: Partial<DemoSettings> = {};
+  private liveOverrides: Partial<DemoSettings> = {};
   private storyS = 0;
   private lastAt = 0;
   private paused = false;
@@ -515,16 +547,101 @@ export class DemoEngine {
 
   start(scenario: ScenarioId, overrides: Partial<DemoSettings> = {}): DemoStatus {
     this.plan = planScenario(this.route, scenario, overrides);
+    this.startOverrides = overrides;
+    this.liveOverrides = {};
     this.speed = this.plan.settings.speed;
     this.opts.log?.(`demo started: ${scenario} (simulated, illustrative timings)`);
     return this.run();
   }
 
-  /** Plays the same scenario again from the start, with the same settings and a clean state. */
+  /** Plays the same scenario again from the start, with the same settings and a clean state (live changes undone). */
   reset(): DemoStatus | null {
     if (!this.plan) return null;
+    this.plan = planScenario(this.route, this.plan.scenario, this.startOverrides);
+    this.liveOverrides = {};
     this.opts.log?.(`demo reset: ${this.plan.scenario}`);
     return this.run();
+  }
+
+  // ---------- live commands from the control room ----------
+  // Each one plans the rest of the run again from now with changed settings. The plan is worked
+  // out from story time, and every change starts after now, so what has already happened stays
+  // as it was; only what is still to come changes.
+
+  /** The failed signal's controller (Signal 03 by default) goes quiet now. */
+  failSignal(): LiveResult {
+    return this.live((p, f) => {
+      const id = p.settings.failedSignalId;
+      const sig = p.route.signals.find((s) => s.id === id);
+      if (p.fault && !isUp(p.fault, id, this.storyS)) return "already_failed";
+      if (p.fault && p.fault.downAtS <= this.storyS) return "once_per_run";
+      if (!sig || f.distanceAlongM >= sig.distanceAlongM) return "already_passed";
+      this.opts.log?.(`demo live: ${id} controller fails`);
+      return { failure: true, failAtS: this.storyS + LIVE_LEAD_S, recoverAtS: -1 };
+    });
+  }
+
+  /** The failed signal's controller comes back now; it rejoins the plan once its checks pass. */
+  restoreSignal(): LiveResult {
+    return this.live((p) => {
+      const id = p.settings.failedSignalId;
+      if (!p.fault || isUp(p.fault, id, this.storyS)) return "not_failed";
+      this.opts.log?.(`demo live: ${id} controller back, checks start`);
+      return { recoverAtS: this.storyS + LIVE_LEAD_S };
+    });
+  }
+
+  /** The phone loses (false) or gets back (true) its internet now. */
+  setNetwork(online: boolean): LiveResult {
+    return this.live((p, f) => {
+      const D = p.route.route.distanceM;
+      if (!online) {
+        if (!f.online) return "already_offline";
+        if (p.offline && p.offline.fromS <= this.storyS) return "once_per_run";
+        this.opts.log?.("demo live: phone loses its internet");
+        // Offline from here until "net on" (or the hospital).
+        return { internetLoss: true, offlineFromM: f.distanceAlongM, offlineToM: D };
+      }
+      if (f.online || !p.offline) return "already_online";
+      this.opts.log?.("demo live: phone back online");
+      return { offlineToM: Math.min(D, Math.max(f.distanceAlongM, p.settings.offlineFromM + 0.01)) };
+    });
+  }
+
+  /** Ends the trip now: everything still to come happens at once and the ambulance is at the hospital. */
+  complete(): DemoStatus | null {
+    const p = this.plan;
+    if (!p || this.done()) return this.status();
+    this.opts.log?.(`demo completed early: ${p.scenario}`);
+    this.paused = false;
+    this.lastAt = this.now();
+    this.advance(p.durationS);
+    return this.status();
+  }
+
+  private live(change: (p: DemoPlan, f: DemoFrame) => Partial<DemoSettings> | LiveRefusal): LiveResult {
+    const p = this.plan;
+    if (!p) return { error: "no_demo", status: null };
+    if (p.scenario === "without-alive") return { error: "no_alive_network", status: this.status() };
+    this.tick();
+    if (this.done()) return { error: "finished", status: this.status() };
+    const c = change(p, frameAt(p, this.storyS));
+    if (typeof c === "string") return { error: c, status: this.status() };
+    this.liveOverrides = { ...this.liveOverrides, ...c };
+    const next = planScenario(this.route, p.scenario, { ...this.startOverrides, ...this.liveOverrides });
+    this.plan = next;
+    // Send what the change makes happen right now (the phone going offline), but nothing twice.
+    const sent = new Set(p.events.slice(0, this.nextEvent).map((e) => JSON.stringify(e)));
+    const i = next.events.findIndex((e) => e.atS > this.storyS);
+    this.nextEvent = i < 0 ? next.events.length : i;
+    for (const e of next.events.slice(0, this.nextEvent)) {
+      if (sent.has(JSON.stringify(e))) continue;
+      this.emit("demo:event", e);
+      this.opts.onEvent?.(e, next);
+    }
+    this.emit("demo:status", this.status());
+    this.emit("demo:frame", frameAt(next, this.storyS));
+    return { status: this.status() };
   }
 
   pause() {
@@ -581,9 +698,13 @@ export class DemoEngine {
   tick() {
     const p = this.plan;
     if (!p || this.paused) return;
-    const now = this.now();
-    this.storyS = Math.min(p.durationS, this.storyS + ((now - this.lastAt) / 1000) * this.speed);
-    this.lastAt = now;
+    this.advance(Math.min(p.durationS, this.storyS + ((this.now() - this.lastAt) / 1000) * this.speed));
+  }
+
+  private advance(toS: number) {
+    const p = this.plan!;
+    this.storyS = toS;
+    this.lastAt = this.now();
     while (this.nextEvent < p.events.length && p.events[this.nextEvent].atS <= this.storyS) {
       const e = p.events[this.nextEvent++];
       this.emit("demo:event", e);

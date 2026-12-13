@@ -52,6 +52,21 @@ function signalTone(state: SignalState, verified: boolean): Tone {
   return 'neutral'
 }
 
+/** The server's reasons for refusing a demo command, for the presenter. */
+const refusal: Record<string, string> = {
+  demo_route_missing: 'The server has no demo route.',
+  no_demo: 'No scenario is running.',
+  finished: 'The scenario has finished. Reset or start one.',
+  no_alive_network: 'Without ALIVE has no ALIVE network to act on.',
+  already_failed: 'Signal 03 is already down.',
+  not_failed: 'Signal 03 is not down.',
+  already_passed: 'The ambulance is already past Signal 03.',
+  once_per_run: 'That works once per run. Reset to try again.',
+  already_offline: 'The phone is already offline.',
+  already_online: 'The phone is already online.',
+  bad_speed: 'That speed is not allowed.',
+}
+
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
 export function ControlRoom() {
@@ -164,16 +179,25 @@ export function ControlRoom() {
       if (!s?.connected) return resolve('Not connected to the server.')
       const done = (err: unknown, res?: { status?: DemoStatus | null; error?: string }) => {
         if (err) return resolve('The server did not answer.')
-        if (res?.error) return resolve(res.error === 'demo_route_missing' ? 'The server has no demo route.' : res.error)
         if (res && 'status' in res) setDemoStatus(res.status ?? null)
+        if (res?.error) return resolve(refusal[res.error] ?? res.error)
         resolve(null)
       }
-      if (c.cmd === 'start') {
+      const fresh = () => {
         setDemoView(emptyView)
         setDemoEvents([])
         setFrameReceivedAt(null)
-        s.timeout(5_000).emit('demo:start', { scenario: c.scenario, settings: { speed: c.speed } }, done)
-      } else s.timeout(5_000).emit(`demo:${c.cmd}`, done)
+      }
+      const emit = s.timeout(5_000)
+      if (c.cmd === 'start') {
+        fresh()
+        emit.emit('demo:start', { scenario: c.scenario, settings: { speed: c.speed } }, done)
+      } else if (c.cmd === 'reset') {
+        fresh()
+        emit.emit('demo:reset', done)
+      } else if (c.cmd === 'speed') emit.emit('demo:speed', c.speed, done)
+      else if (c.cmd === 'network') emit.emit('demo:network', c.online, done)
+      else emit.emit(`demo:${c.cmd}`, done)
     })
 
   /** The demo panel's controls (reset and speed as well), on the same socket. */

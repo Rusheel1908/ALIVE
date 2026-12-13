@@ -5,11 +5,13 @@
  * (see services/dashboard.ts):
  *   signal health    the server's simulated controllers: last heartbeat and health
  *   failure reports  neighbours reporting a signal silent, the server confirming it, the phone's link
+ *   signal network   the server's green plan, its LoRa relay and its confidence in the position
  *   timing figures   worked out here from the frame, not Dr Darwin Brain's own outputs
  */
 import { useEffect, useMemo, useState } from 'react'
 import { Card, Chip } from '../components/ui'
-import { clock, type DemoRoute, type DemoStatus, type DemoView } from '../services/demo'
+import { clock, type DemoFrame, type DemoRoute, type DemoStatus, type DemoView } from '../services/demo'
+import { hasSignalNetwork } from '../services/signalMessages'
 import { darwinCalculations, failureReports, GREEN_LEAD_S, reporterLabel, REQUEST_LEAD_S, signalHealth, type Health, type ReceivedDemoEvent } from '../services/dashboard'
 
 type Props = {
@@ -37,6 +39,53 @@ function HealthDot({ health }: { health: Health }) {
       <i className="health-dot" aria-hidden="true" />
       {healthLabel[health]}
     </span>
+  )
+}
+
+/** The server's green plan and LoRa relay, and how sure it is of the ambulance's position. */
+function SignalNetwork({ route, frame }: { route: DemoRoute | null; frame: DemoFrame | null }) {
+  const network = !!frame && hasSignalNetwork(frame.scenario)
+  const out = frame && route ? route.signals.filter((s) => !frame.plan.includes(s.id)).map((s) => s.id) : []
+  return (
+    <Card className="dash-network">
+      <div className="control-row">
+        <h2>Signal network</h2>
+        {network && out.length > 0 && <Chip tone="danger">Without {out.join(', ')}</Chip>}
+      </div>
+      {!frame ? (
+        <p className="muted">Start a scenario to see the green plan and the relay.</p>
+      ) : !network ? (
+        <p className="muted">Without ALIVE: no green plan and no LoRa relay.</p>
+      ) : (
+        <>
+          <p className="dash-sub">
+            <strong>Green plan</strong> {frame.plan.join(' → ')}
+          </p>
+          <span className="dash-sub muted">LoRa relay (the server alerts the first signal; each alerts the next)</span>
+          <ul className="dash-relay">
+            {frame.relay.map((h) => (
+              <li key={`${h.from}-${h.to}`}>
+                <Chip tone={h.via === 'lora' ? 'info' : 'neutral'}>
+                  {h.from === 'server' ? 'Server' : h.from} → {h.to}
+                  {h.distanceM !== null ? ` · ${h.distanceM} m` : ''}
+                </Chip>
+              </li>
+            ))}
+          </ul>
+          <div className="control-row">
+            <strong className="dash-sub">Position</strong>
+            <Chip tone={frame.online ? 'ok' : 'danger'}>{frame.online ? 'GPS' : 'Estimated (phone offline)'}</Chip>
+          </div>
+          <div className={`demo-confidence ${frame.confidence < 0.5 ? 'low' : ''}`} role="meter" aria-label="Confidence in the position" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frame.confidence * 100)}>
+            <span style={{ width: `${frame.confidence * 100}%` }} />
+          </div>
+          <span className="muted dash-sub">
+            Confidence {Math.round(frame.confidence * 100)}% · last GPS fix {frame.positionAgeS < 1 ? 'fresh' : `${Math.round(frame.positionAgeS)} s old`}
+            {frame.estimate ? ` · estimate ${Math.abs(Math.round(frame.estimate.distanceAlongM - frame.distanceAlongM))} m ${frame.estimate.distanceAlongM >= frame.distanceAlongM ? 'ahead of' : 'behind'} the real position` : ''}
+          </span>
+        </>
+      )}
+    </Card>
   )
 }
 
@@ -110,6 +159,8 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
           </span>
         </div>
       </Card>
+
+      <SignalNetwork route={route} frame={status ? view.frame : null} />
 
       <Card className="dash-failures">
         <div className="control-row">

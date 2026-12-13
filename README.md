@@ -135,6 +135,24 @@ trip at any moment. The **Comparison** button shows Without ALIVE against With A
 **Dr Darwin Eye on its own:** double-click [`eye-demo/start.bat`](eye-demo/start.bat), then drop in
 any photo. It needs a one-time setup with internet, and then runs offline.
 
+**The 3D hardware simulation** shows the same demo as an engineering diagram: the server, the five
+junction controllers, the LoRa network, the junction cameras and Dr Darwin Eye, solar power, the
+GPS input and the signal outputs, as separate 3D blocks with packets and power flowing between
+them. Run it next to the server and open it with the same `ADMIN_KEY`:
+
+```bash
+cd frontend
+npm run dev:hardware   # http://localhost:5181/?hardware
+```
+
+Drag to rotate, scroll to zoom, right-drag to pan, click a block to inspect it and double-click to
+focus it. Clicking a junction opens its controller in an exploded view of its eight modules. The
+view has the same scenario, start, pause, reset and Signal 03 controls as the control room, and
+it only shows what the demo engine does: the server works out the hardware state from the running
+scenario (`backend/src/demoHardware.ts`). LoRa time on air uses Semtech's formula, and the solar
+model uses PVGIS irradiance for Bengaluru. The radio, camera and power figures are illustrative,
+not the specifications of real parts.
+
 The full stage script, timings and the invalid-login demo are in the
 [demo rehearsal checklist](docs/DEMO_REHEARSAL.md).
 
@@ -147,7 +165,9 @@ cd backend && npm test                     # server and demo engine
 cd dr-darwin/brain && python -m pytest     # Dr Darwin Brain
 ```
 
-The demo scenarios are tested to play out the same way on every run, and after a reset.
+The demo scenarios are tested to play out the same way on every run, and after a reset. So is the
+hardware model: LoRa time on air, path loss, packet routing, camera timing, the solar day, and
+Signal 03 failing and coming back.
 
 ---
 
@@ -161,6 +181,7 @@ lists every option with a note. The main ones are:
 | `ADMIN_KEY` | Opens the control room and the admin routes. Empty: both off |
 | `DEMO_DRIVER` | `true` creates the approved demo driver `DEMO001` (never in production) |
 | `EYE_URL` | Where Dr Darwin Eye runs (default `http://localhost:8000`) |
+| `HARDWARE_ORIGIN` | The address of the 3D hardware simulation view, allowed to call the server (default `http://localhost:5181`) |
 | `BRAIN_URL` | Where Dr Darwin Brain runs. Empty: not used, the server times signals itself |
 | `SMS_PROVIDER` | `msg91` or `twilio` to send real OTPs. Empty: codes are shown on screen for development |
 

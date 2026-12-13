@@ -701,6 +701,11 @@ export class DemoEngine {
     return this.plan ? frameAt(this.plan, this.storyS) : null;
   }
 
+  /** The plan being played (read-only use: the hardware view derives its state from it). */
+  currentPlan(): DemoPlan | null {
+    return this.plan;
+  }
+
   /** Advances the story clock to now and reports what happened. Called by the timer (or tests). */
   tick() {
     const p = this.plan;

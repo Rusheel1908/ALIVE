@@ -9,7 +9,8 @@ import { cameraRoutes } from "./camera.js";
 import { config } from "./config.js";
 import { BrainClient } from "./brain.js";
 import { Coordinator } from "./coordinator.js";
-import { DemoEngine, isScenarioId, type DemoSettings } from "./demoEngine.js";
+import { DemoEngine, isScenarioId, planScenario, type DemoFrame, type DemoSettings } from "./demoEngine.js";
+import { hardwareFrame, hardwareModel, idleHardwareFrame, loadSolarProfile, type SolarProfile } from "./demoHardware.js";
 import { loadDemoRoute, type DemoRoute } from "./demoRoute.js";
 import { Dedupe, handleEvent } from "./events.js";
 import { LiveLog, type Log } from "./liveLog.js";
@@ -26,6 +27,8 @@ export function createAliveServer(deps: {
   demoRoutePath?: string;
   /** Dr Darwin Brain for the demo's replans (default: BRAIN_URL; empty means not told). */
   brainUrl?: string;
+  /** The PVGIS irradiance profile for the hardware view (default: SOLAR_PROFILE_PATH). */
+  solarProfilePath?: string;
   trips?: TripService;
   sms?: SmsSender | null;
 }) {
@@ -41,7 +44,9 @@ export function createAliveServer(deps: {
   const trips = deps.trips ?? new TripService(db, log);
 
   const app = express();
-  app.use(cors({ origin: config.clientOrigin }));
+  // The driver app and control room, and the 3D hardware view on its own port.
+  const origins = [config.clientOrigin, config.hardwareOrigin].filter(Boolean);
+  app.use(cors({ origin: origins }));
   app.use(express.json({ limit: "1mb" }));
 
   const httpServer = createServer(app);
@@ -51,7 +56,7 @@ export function createAliveServer(deps: {
   // never cut off.
   let linkOnline = true;
   const io = new Server(httpServer, {
-    cors: { origin: config.clientOrigin },
+    cors: { origin: origins },
     allowRequest: (req, done) => done(null, linkOnline || new URL(req.url ?? "/", "http://x").searchParams.get("role") === "control"),
   });
   const control = io.of("/control");
@@ -120,7 +125,12 @@ export function createAliveServer(deps: {
   const getDemoEngine = () => {
     const route = getDemoRoute();
     if (route)
-      demoEngine ??= new DemoEngine(route, (event, payload) => control.emit(event, payload), {
+      demoEngine ??= new DemoEngine(route, (event, payload) => {
+        control.emit(event, payload);
+        // The 3D hardware view gets the hardware state with every demo frame.
+        if (event === "demo:frame") emitHardware((payload as DemoFrame).storyS);
+        else if (event === "demo:status" && payload === null) control.emit("hardware:frame", null);
+      }, {
         log: (text) => log(text, "system"),
         onEvent: (e, plan) => {
           if (e.kind === "network" || e.kind === "brain" || e.kind === "position") log(`demo: ${e.text}`, e.kind === "position" ? "network" : "signal", e.signalId ? { signalId: e.signalId } : undefined);
@@ -134,6 +144,57 @@ export function createAliveServer(deps: {
       });
     return demoEngine;
   };
+
+  // ---------- 3D hardware simulation view ----------
+  // The hardware state is derived from the demo engine's current plan (demoHardware.ts); it is
+  // never a separate simulation. The static model and the idle state are public and read-only.
+  let solarProfile: SolarProfile | null = null;
+  const getSolarProfile = () => {
+    try {
+      return (solarProfile ??= loadSolarProfile(deps.solarProfilePath ?? config.solarProfilePath));
+    } catch {
+      return null;
+    }
+  };
+  const currentHardware = (storyS?: number) => {
+    const profile = getSolarProfile();
+    const plan = demoEngine?.currentPlan();
+    if (!profile) return null;
+    if (plan) return hardwareFrame(plan, storyS ?? demoEngine?.status()?.storyS ?? 0, { profile });
+    const route = getDemoRoute();
+    return route ? idleHardwareFrame(planScenario(route, "with-alive"), { profile }) : null;
+  };
+  const emitHardware = (storyS: number) => {
+    if (!control.sockets.size) return;
+    const frame = currentHardware(storyS);
+    if (frame) control.emit("hardware:frame", frame);
+  };
+  app.get("/api/hardware/model", (req, res) => {
+    const route = getDemoRoute();
+    const profile = getSolarProfile();
+    if (!route || !profile) {
+      res.status(404).json({ error: route ? "solar_profile_missing" : "demo_route_missing" });
+      return;
+    }
+    const month = Number(req.query.month);
+    const settings = planScenario(route, "with-alive").settings;
+    res.json({
+      ...hardwareModel(route, profile, settings.heartbeatS, settings.loraRangeM, Number.isInteger(month) && month >= 1 && month <= 12 ? month : undefined),
+      frame: currentHardware(),
+    });
+  });
+  /** Is the real Dr Darwin Eye up? (Its GET /health, read-only.) */
+  app.get("/api/hardware/eye-health", async (_req, res) => {
+    const url = deps.eyeUrl ?? config.eyeUrl;
+    try {
+      const r = await fetch(`${url}/health`, { signal: AbortSignal.timeout(2_000) });
+      const body = (await r.json().catch(() => null)) as { status?: string } | null;
+      res.json({ reachable: true, ok: r.ok && body?.status === "ok", status: body?.status ?? `http ${r.status}` });
+    } catch (e) {
+      res.json({ reachable: false, ok: false, status: (e as Error).name === "TimeoutError" ? "timeout" : "not reachable" });
+    }
+  });
+
   app.get("/api/demo/scenarios", (_req, res) => {
     const engine = getDemoEngine();
     if (engine) res.json(engine.scenarios());
@@ -278,6 +339,8 @@ export function createAliveServer(deps: {
     // A control room that opens mid-demo sees where it is straight away.
     const demoFrame = getDemoEngine()?.frame();
     if (demoFrame) socket.emit("demo:frame", demoFrame);
+    const hw = currentHardware();
+    if (hw) socket.emit("hardware:frame", hw);
   });
 
   liveLog.subscribe((entry) => control.emit("log", entry));

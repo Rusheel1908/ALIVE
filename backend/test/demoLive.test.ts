@@ -144,3 +144,25 @@ test("server: the control room sends the live commands", async (t) => {
   assert.equal((await ask<{ error: string }>("demo:fail")).error, "finished");
   await ask("demo:stop");
 });
+
+test("a live change keeps what was sent as history and never sends the same event twice", () => {
+  for (const [scenario, act] of [
+    ["with-alive", (e: DemoEngine) => e.failSignal()],
+    ["with-alive", (e: DemoEngine) => e.setNetwork(false)],
+    ["internet-loss", (e: DemoEngine) => e.failSignal()],
+    ["signal-failure", (e: DemoEngine) => e.setNetwork(false)],
+  ] as const) {
+    for (const atMs of [500, 2_500, 5_000, 9_000]) {
+      const d = engineFor(scenario);
+      d.run(atMs);
+      const sent = d.events.map((e) => JSON.stringify(e));
+      act(d.engine);
+      d.toEnd();
+      const all = d.events.map((e) => JSON.stringify(e));
+      assert.deepEqual(all.slice(0, sent.length), sent, `${scenario} @${atMs}: history unchanged`);
+      assert.equal(new Set(all).size, all.length, `${scenario} @${atMs}: nothing sent twice`);
+      assert.ok(d.events.every((e, i) => i === 0 || e.atS >= d.events[i - 1].atS), `${scenario} @${atMs}: in story order`);
+      assert.equal(d.events.at(-1)!.kind, "arrived");
+    }
+  }
+});

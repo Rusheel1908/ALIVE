@@ -1,7 +1,7 @@
 /**
  * Draws the messages between demo signals on the demo map (Demo 02): small pulses that travel
  * along the route with a label (heartbeat, request, ack, passed). Control room only, and
- * SIMULATED: the heartbeats are illustrative (see services/signalMessages.ts).
+ * SIMULATED: they show what the server's demo engine reports (see services/signalMessages.ts).
  *
  * The pulses run on their own clock, which only moves while the demo is running: a paused demo
  * freezes them where they are, and a reset clears them. With reduced motion nothing travels;
@@ -9,8 +9,8 @@
  */
 import { useEffect, useRef, type RefObject } from 'react'
 import { Marker, type Map as MLMap } from 'maplibre-gl'
-import { pointAlongRoute, type DemoEvent, type DemoRoute, type DemoStatus, type ScenarioId } from '../services/demo'
-import { hasSignalNetwork, illustrativeHeartbeat, messageLabel, messagesForEvent, type SignalMessage } from '../services/signalMessages'
+import { pointAlongRoute, type DemoEvent, type DemoFrame, type DemoRoute, type DemoStatus, type ScenarioId } from '../services/demo'
+import { heartbeatsBetween, messageLabel, messagesForEvent, type SignalMessage } from '../services/signalMessages'
 
 type Pulse = { msg: SignalMessage; startMs: number; durMs: number; marker?: Marker; on?: MLMap }
 
@@ -18,7 +18,8 @@ type Pulse = { msg: SignalMessage; startMs: number; durMs: number; marker?: Mark
 const MESSAGE_MS = 1800
 const HEARTBEAT_MS = 1300
 const STILL_MS = 2600
-const BEAT_EVERY_MS = 1600
+/** At most one heartbeat pulse per controller this often, so a fast demo does not flood the map. */
+const BEAT_GAP_MS = 2500
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
@@ -27,7 +28,7 @@ function pulseElement(msg: SignalMessage, still: boolean) {
   el.className = still ? 'demo-msg is-still' : 'demo-msg'
   el.dataset.kind = msg.kind
   el.innerHTML = `<span class="demo-msg-dot"></span><span class="demo-msg-label">${messageLabel[msg.kind]}</span>`
-  el.title = `${messageLabel[msg.kind]}: ${msg.fromId} to ${msg.toId} (simulated${msg.kind === 'heartbeat' ? ', illustrative' : ''})`
+  el.title = `${messageLabel[msg.kind]}: ${msg.fromId} to ${msg.toId} (simulated)`
   return el
 }
 
@@ -39,23 +40,24 @@ type Options = {
   scenario: ScenarioId | null
   state: DemoStatus['state'] | null
   events: DemoEvent[]
-  ambulanceM: number
+  frame: DemoFrame | null
 }
 
-export function useSignalPulses({ mapRef, route, scenario, state, events, ambulanceM }: Options) {
+export function useSignalPulses({ mapRef, route, scenario, state, events, frame }: Options) {
   const pulses = useRef<Pulse[]>([])
   const clockMs = useRef(0)
-  const nextBeat = useRef({ atMs: 0, n: 0 })
+  const lastBeat = useRef(new Map<string, number>())
+  const prevFrame = useRef<DemoFrame | null>(null)
   const seen = useRef<{ oldest: DemoEvent | undefined; count: number }>({ oldest: undefined, count: 0 })
-  const latest = useRef({ route, scenario, state, ambulanceM })
+  const latest = useRef({ route, scenario, state, frame })
   useEffect(() => {
-    latest.current = { route, scenario, state, ambulanceM }
+    latest.current = { route, scenario, state, frame }
   })
 
   const clear = () => {
     for (const p of pulses.current) p.marker?.remove()
     pulses.current = []
-    nextBeat.current = { atMs: clockMs.current, n: 0 }
+    lastBeat.current.clear()
   }
 
   const add = (msg: SignalMessage) => {
@@ -72,14 +74,28 @@ export function useSignalPulses({ mapRef, route, scenario, state, events, ambula
     }
     const fresh = events.slice(0, events.length - seen.current.count).reverse()
     seen.current.count = events.length
-    const { route: r, scenario: sc, ambulanceM: m } = latest.current
+    const { route: r, scenario: sc, frame: f } = latest.current
     if (!sc) return
-    for (const e of fresh) messagesForEvent(e, r, sc, m).forEach(add)
+    for (const e of fresh) messagesForEvent(e, r, sc, f?.distanceAlongM ?? 0, f?.relay ?? []).forEach(add)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [events])
 
-  // One animation loop: advance the pulse clock while running, add the illustrative heartbeats,
-  // and move (or show) every pulse on the current map.
+  // The controllers' heartbeats, from each new frame.
+  useEffect(() => {
+    const prev = prevFrame.current
+    prevFrame.current = frame
+    if (!frame) return
+    for (const beat of heartbeatsBetween(route, prev, frame)) {
+      const last = lastBeat.current.get(beat.fromId)
+      if (last !== undefined && clockMs.current - last < BEAT_GAP_MS) continue
+      lastBeat.current.set(beat.fromId, clockMs.current)
+      add(beat)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frame])
+
+  // One animation loop: advance the pulse clock while running, and move (or show) every pulse
+  // on the current map.
   useEffect(() => {
     let raf = 0
     let lastReal = performance.now()
@@ -88,20 +104,13 @@ export function useSignalPulses({ mapRef, route, scenario, state, events, ambula
       // Capped so a hidden tab does not jump every pulse to its end when it comes back.
       const dt = Math.min(200, now - lastReal)
       lastReal = now
-      const { route: r, scenario: sc, state: st } = latest.current
+      const { route: r, state: st } = latest.current
       if (!st) {
         if (pulses.current.length) clear()
         return
       }
       if (st !== 'paused') clockMs.current += dt
       const clock = clockMs.current
-      if (st === 'running' && hasSignalNetwork(sc)) {
-        while (nextBeat.current.atMs <= clock) {
-          const beat = illustrativeHeartbeat(r, nextBeat.current.n)
-          if (beat) add(beat)
-          nextBeat.current = { atMs: nextBeat.current.atMs + BEAT_EVERY_MS, n: nextBeat.current.n + 1 }
-        }
-      } else if (st !== 'paused') nextBeat.current.atMs = clock
 
       const map = mapRef.current
       pulses.current = pulses.current.filter((p) => {

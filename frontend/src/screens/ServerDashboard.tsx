@@ -1,10 +1,11 @@
 /**
  * Server dashboard (in the control room, ?control only; never in the driver app): signal health,
  * failure reports and per-signal timing figures for the demo. The live log stays where it was in
- * the control room, next to this. Everything here is SIMULATED, and the figures are worked out in
- * the browser from the demo frames and events (see services/dashboard.ts):
- *   signal health   illustrative until the back end has a signal network with heartbeats (R3)
- *   timing figures  calculated here, not Dr Darwin Brain's own outputs
+ * the control room, next to this. Everything here is SIMULATED, from the server's demo engine
+ * (see services/dashboard.ts):
+ *   signal health    the server's simulated controllers: last heartbeat and health
+ *   failure reports  neighbours reporting a signal silent, the server confirming it, the phone's link
+ *   timing figures   worked out here from the frame, not Dr Darwin Brain's own outputs
  */
 import { useEffect, useMemo, useState } from 'react'
 import { Card, Chip } from '../components/ui'
@@ -56,9 +57,9 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
       <Card className="dash-health">
         <div className="control-row">
           <h2>Signal health</h2>
-          <Chip tone="info">Illustrative</Chip>
+          <Chip tone="warn">Simulated controllers</Chip>
         </div>
-        <p className="muted dash-note">Illustrative until the signal network (R3): the server sends no signal heartbeats yet, so these are worked out from the demo frames. Demo signals only.</p>
+        <p className="muted dash-note">The server's view of the 5 simulated demo controllers: their heartbeats over LoRa and what their neighbours report. Demo signals only.</p>
         <div className="dash-table-wrap">
           <table className="dash-table">
             <thead>
@@ -100,11 +101,10 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
             <HealthDot health="healthy" /> · beating
           </span>
           <span>
-            <HealthDot health="waiting" /> · awaiting confirmation or lagging
+            <HealthDot health="waiting" /> · suspected, being checked, awaiting confirmation or lagging
           </span>
           <span>
-            <HealthDot health="fault" /> · no confirmation
-          </span>
+            <HealthDot health="fault" /> · confirmed failed or never confirmed</span>
           <span>
             <HealthDot health="unknown" /> · no demo or no ALIVE network
           </span>
@@ -121,7 +121,7 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
             <li key={r.key}>
               <div className="control-row">
                 <strong>{r.what}</strong>
-                {r.signalId === null && <Chip tone={r.resolvedS === null ? 'danger' : 'ok'}>{r.resolvedS === null ? 'Open' : `Cleared ${clock(r.resolvedS)}`}</Chip>}
+                {r.clears && <Chip tone={r.resolvedS === null ? 'danger' : 'ok'}>{r.resolvedS === null ? 'Open' : `Cleared ${clock(r.resolvedS)}`}</Chip>}
               </div>
               <span className="muted dash-sub">
                 {r.storyS === null ? '' : `${clock(r.storyS)} story · `}received {wallTime(r.receivedAt)} · by {reporterLabel(r.reportedBy)}
@@ -139,14 +139,20 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
           <Chip tone="info">Calculated in the control room</Chip>
         </div>
         <p className="muted dash-note">
-          Calculated in the control room from the demo frame; Dr Darwin Brain's own figures will appear here once the back end sends them. Request due {REQUEST_LEAD_S} s and green {GREEN_LEAD_S} s
-          before the ambulance arrives (the demo engine's defaults).
+          Worked out from the server's demo frame: its position (or, offline, its estimate), its green plan and its LoRa relay. Not Dr Darwin Brain's own figures. Request due {REQUEST_LEAD_S} s and
+          green {GREEN_LEAD_S} s before the ambulance arrives (the demo engine's defaults).
         </p>
         {calc ? (
           <>
             <p className="dash-speed">
               Speed <strong>{Math.round(calc.speedMps * 3.6)} km/h</strong>{' '}
               <span className="muted">{calc.speedSource === 'measured' ? '(measured from the demo frames)' : '(planned average: route distance ÷ With ALIVE journey time)'}</span>
+              {calc.position === 'estimated' && (
+                <>
+                  {' '}
+                  · <Chip tone={calc.confidence >= 0.5 ? 'warn' : 'danger'}>Estimated position, confidence {Math.round(calc.confidence * 100)}%</Chip>
+                </>
+              )}
             </p>
             <div className="dash-table-wrap">
               <table className="dash-table">
@@ -169,6 +175,10 @@ export function ServerDashboard({ route, status, view, events, frameReceivedAt }
                       {r.passed ? (
                         <td colSpan={4} className="muted">
                           Passed
+                        </td>
+                      ) : !r.inPlan ? (
+                        <td colSpan={4} className="muted">
+                          Out of the green plan: no green asked
                         </td>
                       ) : (
                         <>

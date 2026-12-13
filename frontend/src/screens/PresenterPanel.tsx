@@ -3,9 +3,10 @@
  * a demo scenario on the server's demo engine, shows it on the demo map, and lists what happened.
  * Everything it shows is SIMULATED: a demo route, demo signals and illustrative timings.
  *
- * The server can start (with a speed), pause, resume and stop a scenario. Live Signal 03
- * fail / restore, the demo network switch and "complete trip" need back-end commands that do
- * not exist yet (tasks R2 to R4), so those buttons are shown but disabled.
+ * The server can start (with a speed), pause, resume, reset (same scenario from the start, clean)
+ * and stop a scenario, change its speed while it runs, and take the live commands: Signal 03
+ * fail and restore, the phone's internet off and on, and complete the trip now. The live
+ * commands work in any ALIVE scenario (not Without ALIVE, which has no ALIVE network).
  * The Comparison button opens the without / with ALIVE comparison full screen (see Comparison).
  */
 import { useMemo, useState } from 'react'
@@ -22,7 +23,11 @@ const paces: { value: Pace; label: string }[] = [
   { value: '4', label: '×4' },
 ]
 
-export type DemoCommand = { cmd: 'start'; scenario: ScenarioId; speed: number } | { cmd: 'pause' | 'resume' | 'stop' }
+export type DemoCommand =
+  | { cmd: 'start'; scenario: ScenarioId; speed: number }
+  | { cmd: 'speed'; speed: number }
+  | { cmd: 'network'; online: boolean }
+  | { cmd: 'pause' | 'resume' | 'reset' | 'stop' | 'fail' | 'restore' | 'complete' }
 
 type Props = {
   theme: 'light' | 'dark'
@@ -40,7 +45,9 @@ type Props = {
 function eventTone(e: DemoEvent): Tone {
   if (e.kind === 'arrived') return 'ok'
   if (e.kind === 'link') return e.online ? 'ok' : 'danger'
-  if (e.state === 'red' || e.state === 'fault') return 'danger'
+  if (e.state === 'red' || e.state === 'fault' || e.state === 'out') return 'danger'
+  if (e.state === 'suspected' || e.state === 'checking' || e.state === 'withheld') return 'warn'
+  if (e.kind === 'brain') return 'verified'
   if (e.state === 'green') return 'verified'
   if (e.state === 'requested') return 'info'
   return 'neutral'
@@ -65,9 +72,14 @@ export function PresenterPanel({ theme, connected, route, scenarios, loadError, 
   const baseSpeed = scenario ? scenario.storyS / Math.max(1, scenario.presentationS) : 1
   const speed = baseSpeed * Number(pace)
   const live = status && status.state !== 'done'
-  const paceDiffers = !!live && Math.abs(status.speed - speed) > 0.01
+  const runningScenario = scenarios.find((s) => s.id === status?.scenario)
+  // While a scenario runs, the pace applies to it at once (relative to its own base speed).
+  const choosePace = (p: Pace) => {
+    setPace(p)
+    if (live && runningScenario) void run({ cmd: 'speed', speed: (runningScenario.storyS / Math.max(1, runningScenario.presentationS)) * Number(p) })
+  }
 
-  const predicted = useMemo(() => (route ? predictedPosition(route, view) : null), [route, view])
+  const predicted = useMemo(() => predictedPosition(view.frame), [view.frame])
   const redTimer = useMemo(() => {
     const { frame, wait } = view
     if (!route || !frame || !wait) return null
@@ -77,6 +89,9 @@ export function PresenterPanel({ theme, connected, route, scenarios, loadError, 
   }, [route, view])
 
   const frame = view.frame
+  // Live commands: any ALIVE scenario that is still running.
+  const liveOk = !!live && status.scenario !== 'without-alive'
+  const s03Up = frame?.controllers.find((c) => c.id === 'S03')?.up ?? true
   const progress = status ? Math.min(1, status.storyS / Math.max(1, status.durationS)) : 0
   const off = !connected || busy
   // The comparison is the natural next step once the without or with ALIVE run has finished.
@@ -109,10 +124,8 @@ export function PresenterPanel({ theme, connected, route, scenarios, loadError, 
           {scenario && <p className="muted presenter-summary">{scenario.summary}</p>}
 
           <span className="presenter-label">Speed</span>
-          <Segmented label="Speed" value={pace} options={paces} onChange={setPace} />
-          <p className="muted presenter-summary">
-            {scenario ? `Plays in about ${clock(scenario.storyS / speed)}.` : ''} {paceDiffers ? 'Applies when you start again.' : ''}
-          </p>
+          <Segmented label="Speed" value={pace} options={paces} onChange={choosePace} />
+          <p className="muted presenter-summary">{scenario ? `Plays in about ${clock(scenario.storyS / speed)}.` : ''} {live ? 'Changes the running scenario at once.' : ''}</p>
 
           <div className="presenter-buttons">
             <Button onClick={() => run({ cmd: 'start', scenario: picked, speed })} disabled={off || !scenario}>
@@ -127,8 +140,11 @@ export function PresenterPanel({ theme, connected, route, scenarios, loadError, 
                 Pause
               </Button>
             )}
-            <Button variant="ghost" onClick={() => run({ cmd: 'stop' })} disabled={off || !status}>
+            <Button variant="secondary" onClick={() => run({ cmd: 'reset' })} disabled={off || !status} title="Same scenario from the start, clean state">
               Reset
+            </Button>
+            <Button variant="ghost" onClick={() => run({ cmd: 'stop' })} disabled={off || !status}>
+              Stop
             </Button>
           </div>
 
@@ -140,23 +156,25 @@ export function PresenterPanel({ theme, connected, route, scenarios, loadError, 
 
           <span className="presenter-label">Live controls</span>
           <div className="presenter-buttons">
-            <Button variant="danger" disabled title="Needs the back end's signal network (R3)">
+            <Button variant="danger" onClick={() => run({ cmd: 'fail' })} disabled={off || !liveOk || !s03Up} title="Signal 03's controller goes quiet now">
               Signal 03 fail
             </Button>
-            <Button variant="secondary" disabled title="Needs the back end's signal network (R3)">
+            <Button variant="secondary" onClick={() => run({ cmd: 'restore' })} disabled={off || !liveOk || s03Up} title="Signal 03's controller comes back; it rejoins the plan once its checks pass">
               Signal 03 restore
             </Button>
-            <Button variant="secondary" disabled title="Needs the back end's connection-loss handling (R4)">
+            <Button variant="secondary" onClick={() => run({ cmd: 'network', online: false })} disabled={off || !liveOk || !frame?.online} title="The phone loses its internet now">
               Net off
             </Button>
-            <Button variant="secondary" disabled title="Needs the back end's connection-loss handling (R4)">
+            <Button variant="secondary" onClick={() => run({ cmd: 'network', online: true })} disabled={off || !liveOk || !!frame?.online} title="The phone gets its internet back now">
               Net on
             </Button>
-            <Button variant="secondary" disabled title="Needs a complete command in the demo engine (R2)">
+            <Button variant="secondary" onClick={() => run({ cmd: 'complete' })} disabled={off || !live} title="Everything still to come happens now; the ambulance arrives">
               Complete trip
             </Button>
           </div>
-          <p className="muted presenter-summary">Live controls switch on once the back end supports them. Until then, pick the Signal 03 failure or Driver loses internet scenario.</p>
+          <p className="muted presenter-summary">
+            {status?.scenario === 'without-alive' ? 'Without ALIVE has no ALIVE network: only Complete trip works here.' : 'Signal 03 fail and Net off work once per run; Reset to try again.'}
+          </p>
 
           {(error || loadError) && <p className="presenter-error">{error || loadError}</p>}
         </Card>
@@ -173,16 +191,16 @@ export function PresenterPanel({ theme, connected, route, scenarios, loadError, 
               Story time <strong>{clock(status?.storyS ?? 0)}</strong> of {clock(status?.durationS ?? 0)}
             </span>
             <span>{frame ? `${(frame.distanceAlongM / 1000).toFixed(2)} km` : '—'}</span>
-            <Chip tone={!frame || frame.online ? 'ok' : 'danger'}>{!frame || frame.online ? 'Phone online · GPS' : 'Phone offline · estimated'}</Chip>
+            <Chip tone={!frame || frame.online ? 'ok' : 'danger'}>{!frame || frame.online ? 'Phone online · GPS' : `Phone offline · estimated · ${Math.round(frame.confidence * 100)}% confidence`}</Chip>
             {status && <span className="muted">×{status.speed.toFixed(1)} story speed</span>}
           </div>
           <div className="presenter-legend muted">
             <span><i className="lg lg-amb" /> Ambulance</span>
-            <span><i className="lg lg-pred" /> Predicted (offline)</span>
+            <span><i className="lg lg-pred" /> Estimated (offline)</span>
             <span><i className="lg lg-gps" /> Last GPS fix</span>
-            <span><i className="lg lg-circle" /> Uncertainty (illustrative)</span>
-            <span title="Heartbeat, request, ack and passed messages between the demo signals. Simulated; the heartbeats are illustrative until the back end has a signal network.">
-              <i className="lg lg-msg" /> Signal messages (illustrative)
+            <span title="Grows as the server's confidence in the estimate falls"><i className="lg lg-circle" /> Uncertainty</span>
+            <span title="Heartbeat, request, ack and passed messages between the demo signals, as the server's simulated signal network sends them.">
+              <i className="lg lg-msg" /> Signal messages
             </span>
           </div>
         </Card>

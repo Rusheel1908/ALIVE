@@ -30,7 +30,7 @@ const SIGNAL_COUNT = 5;
 // Illustrative demo timings, not measured.
 const WAITS_S = { S01: 180, S02: 240, S03: 120, S04: 180, S05: 120 };
 const DRIVE_S = 360;
-const WITH_ALIVE_JOURNEY_S = 390;
+const WITH_ALIVE_JOURNEY_S = 420;
 const PRESENTATION_S = 30;
 
 const args = process.argv.slice(2);

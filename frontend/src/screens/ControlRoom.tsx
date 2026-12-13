@@ -2,9 +2,10 @@
  * Control room for the demo (open the app with ?control). Needs the server's admin key.
  * Shows the server's live log and the live trips, and has the network switch that cuts the
  * phones off from the server to show the signals carrying on over LoRa.
- * The presenter panel on top runs the simulated demo scenarios (see PresenterPanel); the server
- * dashboard below (see ServerDashboard) shows signal health, failure reports and per-signal timing
- * figures for the demo, with the live log alongside.
+ * The presenter panel on top runs the simulated demo scenarios (see PresenterPanel); the demo
+ * panel below it (see DemoPanel) shows the simulated signal network: controller health, the green
+ * plan, the LoRa relay and position confidence. The server dashboard (see ServerDashboard) shows
+ * signal health, failure reports and per-signal timing figures for the demo, with the live log alongside.
  * For the people running the demo, so it is in English only.
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -17,6 +18,7 @@ import { PresenterPanel, type DemoCommand } from './PresenterPanel'
 import { ServerDashboard } from './ServerDashboard'
 import { emptyView, fetchDemoRoute, fetchDemoScenarios, nextView, type DemoEvent, type DemoFrame, type DemoRoute, type DemoScenario, type DemoStatus, type DemoView } from '../services/demo'
 import type { ReceivedDemoEvent } from '../services/dashboard'
+import { DemoPanel } from './DemoPanel'
 
 type LogKind = 'system' | 'auth' | 'driver' | 'trip' | 'signal' | 'camera' | 'network'
 type LogEntry = { id: number; at: number; kind: LogKind; text: string; tripId?: string; signalId?: string; driverId?: string }
@@ -32,6 +34,7 @@ type LiveTrip = {
 
 const KEY_STORE = 'alive.controlKey'
 const KEEP = 500
+const DEMO_KEEP = 200
 
 const kindTone: Record<LogKind, Tone> = { system: 'neutral', auth: 'neutral', driver: 'info', trip: 'ok', signal: 'warn', camera: 'verified', network: 'danger' }
 const stateLabel: Record<SignalState, string> = {
@@ -129,7 +132,7 @@ export function ControlRoom() {
     s.on('demo:event', (e: DemoEvent) => {
       // Kept with the time it came in, for the failure reports.
       const got = { ...e, receivedAt: Date.now() }
-      setDemoEvents((list) => (e.kind === 'start' ? [got] : [got, ...list]))
+      setDemoEvents((list) => (e.kind === 'start' ? [got] : [got, ...list].slice(0, DEMO_KEEP)))
     })
     return () => {
       s.close()
@@ -173,6 +176,17 @@ export function ControlRoom() {
       } else s.timeout(5_000).emit(`demo:${c.cmd}`, done)
     })
 
+  /** The demo panel's controls (reset and speed as well), on the same socket. */
+  const sendDemoPanel = (cmd: 'start' | 'pause' | 'resume' | 'reset' | 'stop' | 'speed', arg?: unknown) => {
+    const s = socket.current
+    if (!s?.connected) return
+    const done = (err: unknown, res?: { status?: DemoStatus | null }) => {
+      if (!err && res && 'status' in res) setDemoStatus(res.status ?? null)
+    }
+    if (cmd === 'start' || cmd === 'speed') s.timeout(5_000).emit(`demo:${cmd}`, arg, done)
+    else s.timeout(5_000).emit(`demo:${cmd}`, done)
+  }
+
   const shown = useMemo(() => (filter === 'all' ? log : log.filter((e) => e.kind === filter)), [log, filter])
 
   if (!key || status === 'refused') {
@@ -183,7 +197,7 @@ export function ControlRoom() {
             <AliveMark size={36} />
             <h1>ALIVE Control Room</h1>
           </div>
-          <p className="muted">Presenter panel, live log, live trips and the network switch for the demo.</p>
+          <p className="muted">Presenter panel, demo scenarios, live log, live trips and the network switch for the demo.</p>
           <form onSubmit={signIn}>
             <Field label="Admin key" error={error || null}>
               <TextInput type="password" value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus autoComplete="off" />
@@ -218,6 +232,8 @@ export function ControlRoom() {
         events={demoEvents}
         send={sendDemo}
       />
+
+      <DemoPanel scenarios={scenarios} route={demoRoute} status={demoStatus} frame={demoView.frame} events={demoEvents} connected={status === 'connected'} send={sendDemoPanel} />
 
       <section className="dashboard" aria-labelledby="dashboard-title">
         <div className="control-row">

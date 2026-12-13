@@ -39,6 +39,10 @@ const stateLabel: Record<DemoSignalState, string> = {
   fault: 'no confirmation',
   passed: 'passed',
   restored: 'restored',
+  suspected: 'suspected silent',
+  out: 'out of plan',
+  checking: 'checking',
+  withheld: 'green withheld',
 }
 
 /** A circle as a polygon, metres around a point (flat earth, fine at city scale). */
@@ -114,9 +118,9 @@ export function DemoMap({ theme, route, frame, predicted, lastGps, redTimer, sta
 
     for (const s of route.signals) {
       const el = document.createElement('div')
-      el.className = 'demo-sig'
+      el.className = 'demo-map-sig'
       el.dataset.state = 'normal'
-      el.innerHTML = `<span class="demo-sig-light"></span><span class="demo-sig-id">${s.id}</span>`
+      el.innerHTML = `<span class="demo-map-sig-light"></span><span class="demo-map-sig-id">${s.id}</span>`
       el.title = `${s.id} ${s.name} (demo point)`
       new Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(map)
       m.signals.set(s.id, el)

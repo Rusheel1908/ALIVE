@@ -6,6 +6,10 @@ const num = (name: string, fallback: number) => {
 export const config = {
   port: num("PORT", 4000),
   clientOrigin: process.env.CLIENT_ORIGIN ?? "http://localhost:5173",
+  /** The 3D hardware simulation view (frontend `npm run dev:hardware`), also allowed to call the server. Empty = off. */
+  hardwareOrigin: process.env.HARDWARE_ORIGIN ?? "http://localhost:5181",
+  /** The PVGIS irradiance profile used by the hardware view's solar model. */
+  solarProfilePath: process.env.SOLAR_PROFILE_PATH ?? "data/solar-blr.json",
   /** If set, camera reports must send it in the x-camera-key header. */
   cameraKey: process.env.CAMERA_KEY ?? "",
   /** Dr Darwin Eye, which checks camera frames for a real ambulance. */

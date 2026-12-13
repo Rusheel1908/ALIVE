@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:hardware": "vite --port 5181 --strictPort --open /?hardware",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview"
